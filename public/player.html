@@ -160,6 +160,34 @@
       border: 1px solid rgba(148, 163, 184, 0.25);
     }
     .chip-gold { background: rgba(245, 185, 66, 0.18); border-color: rgba(245, 185, 66, 0.5); color: var(--gold-soft); }
+    @keyframes chipPulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.06); opacity: 0.85; }
+    }
+    .chip-timer {
+      direction: ltr;
+      font-variant-numeric: tabular-nums;
+      background: rgba(56, 189, 248, 0.18);
+      border-color: rgba(56, 189, 248, 0.55);
+      color: #bae6fd;
+    }
+    .chip-timer.warn {
+      background: rgba(245, 185, 66, 0.2);
+      border-color: #f5b942;
+      color: #fde68a;
+    }
+    .chip-timer.urgent {
+      background: rgba(239, 68, 68, 0.24);
+      border-color: #ef4444;
+      color: #fecaca;
+      animation: chipPulse 0.85s ease-in-out infinite;
+    }
+    .chip-timer.paused {
+      background: rgba(148, 163, 184, 0.14);
+      border-color: rgba(148, 163, 184, 0.45);
+      color: #cbd5e1;
+      animation: none;
+    }
     .turn-strip {
       border-radius: 10px;
       padding: 6px 10px;
@@ -411,6 +439,7 @@
           <span class="chip">🗺 <span id="meLands">0</span></span>
           <span class="chip">⚔ <span id="meTroops">0</span></span>
           <span class="chip">جـ <span id="roundNum">1</span></span>
+          <span class="chip chip-timer" id="turnTimerChip" style="display:none;">⏱ 02:00</span>
         </div>
       </div>
       <div class="turn-strip" id="turnStrip">جاري تحميل حالة المعركة...</div>
@@ -1231,6 +1260,40 @@
         cam.dragging = false;
       });
 
+      // Smooth 2-Minute Turn Timer Clock
+      let turnClockBaseLeft = 120;
+      let turnClockBaseAt = 0;
+      let turnClockPaused = false;
+      let wasMyTurn = false;
+
+      function formatTurnClock(sec) {
+        const s = Math.max(0, Math.floor(sec || 0));
+        const m = Math.floor(s / 60);
+        const r = s % 60;
+        return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+      }
+
+      function renderTurnClockChip() {
+        const chip = document.getElementById('turnTimerChip');
+        if (!chip) return;
+        const cur = snap ? getP(snap.currentPlayerIdx) : null;
+        if (!snap || !snap.started || snap.gameOver || !cur || cur.isAI || typeof snap.turnTimeLeft !== 'number') {
+          chip.style.display = 'none';
+          return;
+        }
+        let left = turnClockBaseLeft;
+        if (!turnClockPaused && turnClockBaseAt > 0) {
+          left = Math.max(0, turnClockBaseLeft - Math.floor((Date.now() - turnClockBaseAt) / 1000));
+        }
+        chip.style.display = 'inline-flex';
+        chip.textContent = `${turnClockPaused ? '⏸' : '⏱'} ${formatTurnClock(left)}`;
+        chip.classList.toggle('paused', turnClockPaused);
+        chip.classList.toggle('urgent', !turnClockPaused && left <= 10);
+        chip.classList.toggle('warn', !turnClockPaused && left > 10 && left <= 30);
+      }
+
+      setInterval(renderTurnClockChip, 250);
+
       // Apply Host Snapshot to Phone UI
       function applySnapshot(s) {
         if (!s) return;
@@ -1255,6 +1318,20 @@
         const cur = getP(s.currentPlayerIdx);
         const isMyTurn = !!(me && cur && cur.id === me.id && !s.gameOver);
         const isMyQuiz = !!(s.quiz && s.quiz.active && s.quiz.activePlayerId === session.seatIdx);
+
+        if (typeof s.turnTimeLeft === 'number') {
+          turnClockBaseLeft = s.turnTimeLeft;
+          turnClockBaseAt = Date.now();
+          turnClockPaused = !!s.turnPaused;
+        }
+        renderTurnClockChip();
+
+        if (wasMyTurn && !isMyTurn) {
+          document.getElementById('marketOverlay').classList.remove('open');
+          document.getElementById('vaultOverlay').classList.remove('open');
+          document.getElementById('truceOverlay').classList.remove('open');
+        }
+        wasMyTurn = isMyTurn;
 
         // Vibrate alert once when turn or quiz defense starts
         const alertKey = isMyQuiz ? `q_${s.quiz.stage}_${s.quiz.questionText.slice(0, 12)}` : (isMyTurn ? `t_${s.round}_${s.phase}` : '');

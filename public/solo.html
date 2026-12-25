@@ -254,6 +254,47 @@
       background: rgba(34, 197, 94, 0.1);
     }
 
+    @keyframes turnTimerPulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.05); opacity: 0.85; }
+    }
+
+    .turn-timer-pill {
+      direction: ltr;
+      font-variant-numeric: tabular-nums;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 13px;
+      border-radius: 999px;
+      font-size: 0.94rem;
+      font-weight: 900;
+      background: rgba(56, 189, 248, 0.16);
+      border: 1.5px solid rgba(56, 189, 248, 0.55);
+      color: #bae6fd;
+      white-space: nowrap;
+    }
+
+    .turn-timer-pill.warn {
+      background: rgba(245, 185, 66, 0.2);
+      border-color: #f5b942;
+      color: #fde68a;
+    }
+
+    .turn-timer-pill.urgent {
+      background: rgba(239, 68, 68, 0.24);
+      border-color: #ef4444;
+      color: #fecaca;
+      animation: turnTimerPulse 0.85s ease-in-out infinite;
+    }
+
+    .turn-timer-pill.paused {
+      background: rgba(148, 163, 184, 0.14);
+      border-color: rgba(148, 163, 184, 0.45);
+      color: #cbd5e1;
+      animation: none;
+    }
+
     .canvas-card {
       position: relative;
       background: radial-gradient(circle at 50% 45%, #193152 0%, #0d1c31 75%, #091322 100%);
@@ -1208,6 +1249,7 @@
             <div class="turn-sub" id="turnSubText">جاهز للبدء</div>
           </div>
         </div>
+        <div class="turn-timer-pill" id="turnTimerBadge" style="display:none;" title="الوقت المتبقي للدور (دقيقتان)">⏱ 02:00</div>
         <div class="phases">
           <span class="phase-pill" id="pillClaim" style="display:none;">اختيار الأرض (<span id="claimLeftCount">0</span>)</span>
           <span class="phase-pill" id="pillReinforce">1. توزيع الجنود (<span id="reinforceCount">0</span>)</span>
@@ -4237,6 +4279,7 @@
       };
 
       // --- Game State ---
+      const TURN_DURATION_SEC = 120;
       const state = {
         started: false,
         gameOver: false,
@@ -4259,6 +4302,9 @@
         difficulty: "medium",
         questionTimer: null,
         timeLeft: 30,
+        turnTimeLeft: TURN_DURATION_SEC,
+        turnTimer: null,
+        turnPaused: false,
         activeQuizBattle: null,
         aiSpeed: 260,
         aiTimer: null,
@@ -4278,6 +4324,7 @@
       const elTurnDot = document.getElementById("turnDot");
       const elTurnPlayerName = document.getElementById("turnPlayerName");
       const elTurnSubText = document.getElementById("turnSubText");
+      const elTurnTimerBadge = document.getElementById("turnTimerBadge");
       const elPillClaim = document.getElementById("pillClaim");
       const elClaimLeftCount = document.getElementById("claimLeftCount");
       const elPillReinforce = document.getElementById("pillReinforce");
@@ -5269,6 +5316,7 @@
       // --- Start / Reset Game ---
       function startGame() {
         clearTimeout(state.aiTimer);
+        stopTurnTimer();
         const n = parseInt(elPlayerCountSelect.value, 10);
         state.aiSpeed = parseInt(elAiSpeedSelect.value, 10);
         state.quizEnabled = elQuizToggle.checked;
@@ -5339,7 +5387,10 @@
         draw();
 
         if (state.players[0].isAI) {
+          renderTurnTimerUI();
           scheduleAI();
+        } else {
+          startTurnTimer(TURN_DURATION_SEC);
         }
       }
 
@@ -5365,7 +5416,11 @@
           updateUI();
           draw();
           if (getCurrentPlayer().isAI) {
+            stopTurnTimer();
+            renderTurnTimerUI();
             scheduleAI();
+          } else {
+            startTurnTimer(TURN_DURATION_SEC);
           }
         }
         return true;
@@ -5388,6 +5443,142 @@
           showToast(`🌍 تعزيز الجولة الجديدة: ${summary.slice(0, 4).join(" · ")}${summary.length > 4 ? " ..." : ""}`);
           sfx.deploy();
         }
+      }
+
+      // --- 2-Minute Per-Player Turn Timer ---
+      function formatTurnClock(sec) {
+        const s = Math.max(0, Math.floor(sec || 0));
+        const m = Math.floor(s / 60);
+        const r = s % 60;
+        return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+      }
+
+      function isTurnTimerPaused() {
+        return !!(
+          state.activeQuizBattle ||
+          (hostVideoState && hostVideoState.active) ||
+          elSetupModal.classList.contains("open") ||
+          elVictoryModal.classList.contains("open")
+        );
+      }
+
+      function stopTurnTimer() {
+        if (state.turnTimer) {
+          clearInterval(state.turnTimer);
+          state.turnTimer = null;
+        }
+      }
+
+      function renderTurnTimerUI() {
+        if (!elTurnTimerBadge) return;
+        const p = getCurrentPlayer();
+        if (!state.started || state.gameOver || !p || p.isAI) {
+          elTurnTimerBadge.style.display = "none";
+          return;
+        }
+        const paused = isTurnTimerPaused();
+        elTurnTimerBadge.style.display = "inline-flex";
+        elTurnTimerBadge.textContent = `${paused ? "⏸" : "⏱"} ${formatTurnClock(state.turnTimeLeft)}`;
+        elTurnTimerBadge.classList.toggle("paused", paused);
+        elTurnTimerBadge.classList.toggle("urgent", !paused && state.turnTimeLeft <= 10);
+        elTurnTimerBadge.classList.toggle("warn", !paused && state.turnTimeLeft > 10 && state.turnTimeLeft <= 30);
+      }
+
+      function handleTurnTimeout() {
+        stopTurnTimer();
+        const p = getCurrentPlayer();
+        if (!state.started || state.gameOver || !p || p.isAI) return;
+        closeMarketModal();
+        closeVaultModal();
+        closeTruceModal();
+        pendingHumanTruce = null;
+        if (state.pendingMove) {
+          if (state.pendingMove.isConquest) {
+            const from = getTerritory(state.pendingMove.fromId);
+            const to = getTerritory(state.pendingMove.toId);
+            const amt = Math.max(1, parseInt(elMoveRange.min, 10) || 1);
+            if (from && to && from.troops > amt) {
+              from.troops -= amt;
+              to.troops += amt;
+            } else if (to && to.troops < 1) {
+              to.troops = 1;
+            }
+            state.pendingMove = null;
+            elMoveModal.classList.remove("open");
+            if (checkEliminationsAndWin()) {
+              pushHostSnapshotNow();
+              return;
+            }
+          } else {
+            state.pendingMove = null;
+            elMoveModal.classList.remove("open");
+          }
+        }
+        sfx.error();
+        if (state.phase === "claim") {
+          const neutrals = state.territories.filter((t) => t.owner === -1);
+          if (neutrals.length) {
+            const pick = neutrals[Math.floor(Math.random() * neutrals.length)];
+            showToast(`⏱ انتهت الدقيقتان لـ ${p.name}! تم اختيار «${pick.name}» تلقائياً`);
+            claimTerritory(pick.id);
+            pushHostSnapshotNow();
+            return;
+          }
+        }
+        if (state.reinforcements > 0) {
+          const autoLeft = state.reinforcements;
+          const cap = ensureCapital(p.id) || state.territories.find((t) => t.owner === p.id);
+          if (cap) {
+            cap.troops += autoLeft;
+            addLog(`⏱ انتهت الدقيقتان لـ ${p.name}! تم وضع ${autoLeft} جنود متبقين في «${cap.name}» وانتقل الدور.`, "#f97316");
+          }
+          state.reinforcements = 0;
+        } else {
+          addLog(`⏱ انتهت الدقيقتان لـ ${p.name}! انتقل الدور إلى اللاعب التالي.`, "#f97316");
+        }
+        showToast(`⏱ انتهت الدقيقتان لـ ${p.name}! انتقل الدور للي بعده`);
+        advancePlayer();
+        pushHostSnapshotNow();
+      }
+
+      function startTurnTimer(initialSec = TURN_DURATION_SEC) {
+        stopTurnTimer();
+        state.turnTimeLeft = Math.max(1, Math.min(TURN_DURATION_SEC, Math.floor(initialSec || TURN_DURATION_SEC)));
+        state.turnPaused = isTurnTimerPaused();
+        const p = getCurrentPlayer();
+        if (!state.started || state.gameOver || !p || p.isAI) {
+          renderTurnTimerUI();
+          return;
+        }
+        renderTurnTimerUI();
+        state.turnTimer = setInterval(() => {
+          const cur = getCurrentPlayer();
+          if (!state.started || state.gameOver || !cur || cur.isAI) {
+            stopTurnTimer();
+            renderTurnTimerUI();
+            return;
+          }
+          const paused = isTurnTimerPaused();
+          const pauseChanged = paused !== state.turnPaused;
+          state.turnPaused = paused;
+          if (paused) {
+            renderTurnTimerUI();
+            if (pauseChanged) pushHostSnapshot();
+            return;
+          }
+          state.turnTimeLeft = Math.max(0, state.turnTimeLeft - 1);
+          renderTurnTimerUI();
+          if (state.turnTimeLeft > 0 && state.turnTimeLeft <= 10) {
+            playTone(820, 0.045, "sine", 0.04);
+          }
+          if (state.turnTimeLeft <= 0) {
+            handleTurnTimeout();
+            return;
+          }
+          if (pauseChanged || state.turnTimeLeft <= 10 || state.turnTimeLeft % 5 === 0) {
+            pushHostSnapshot();
+          }
+        }, 1000);
       }
 
       function beginTurn() {
@@ -5416,7 +5607,11 @@
         draw();
 
         if (p.isAI) {
+          stopTurnTimer();
+          renderTurnTimerUI();
           scheduleAI();
+        } else {
+          startTurnTimer(TURN_DURATION_SEC);
         }
       }
 
@@ -5440,6 +5635,8 @@
         if (alive.length === 1) {
           state.gameOver = true;
           clearTimeout(state.aiTimer);
+          stopTurnTimer();
+          renderTurnTimerUI();
           const w = alive[0];
           sfx.win();
           elVictoryTitle.textContent = `انتصار ${w.name}!`;
@@ -5454,6 +5651,7 @@
       }
 
       function advancePlayer() {
+        stopTurnTimer();
         if (state.gameOver) return;
         let wrappedRound = false;
         let safety = 0;
@@ -7346,6 +7544,7 @@
         const p = getCurrentPlayer();
         if (!state.started || !p) {
           elTurnPlayerName.textContent = "—";
+          renderTurnTimerUI();
           return;
         }
 
@@ -7427,6 +7626,7 @@
         renderPlayers();
         renderRegions();
         renderDice();
+        renderTurnTimerUI();
         scheduleHostSync();
       }
 
@@ -7474,6 +7674,7 @@
             enabledCategories: state.enabledCategories,
             usedQuizIndices: state.usedQuizIndices,
             truces: state.truces || [],
+            turnTimeLeft: state.turnTimeLeft,
             logs: state.logs.slice(0, 20)
           };
           localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
@@ -7495,6 +7696,7 @@
           const d = JSON.parse(raw);
           clearTimeout(state.aiTimer);
           stopQuestionTimer();
+          stopTurnTimer();
           state.started = true;
           state.gameOver = !!d.gameOver;
           buildMapGeometry(d.mapId || "islamic");
@@ -7538,7 +7740,12 @@
           sfx.conquer();
           showToast(`📂 تم استرجاع اللعبة (${d.savedAt || "حفظ سابق"})`);
           if (getCurrentPlayer() && getCurrentPlayer().isAI && !state.gameOver) {
+            renderTurnTimerUI();
             scheduleAI();
+          } else if (!state.gameOver && getCurrentPlayer()) {
+            startTurnTimer(d.turnTimeLeft > 0 ? d.turnTimeLeft : TURN_DURATION_SEC);
+          } else {
+            renderTurnTimerUI();
           }
         } catch (err) {
           showToast("تعذر استرجاع الحفظ");
@@ -7902,6 +8109,9 @@
           currentPlayerIdx: state.currentPlayerIdx,
           reinforcements: state.reinforcements,
           deployAmount: state.deployAmount,
+          turnTimeLeft: state.turnTimeLeft,
+          turnDuration: TURN_DURATION_SEC,
+          turnPaused: isTurnTimerPaused(),
           selectedId: state.selectedId,
           targetId: state.targetId,
           attacksUsed: state.attacksUsed || 0,
