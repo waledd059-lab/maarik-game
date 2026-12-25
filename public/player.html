@@ -1,0 +1,1344 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>معارك — تحكم الجوال</title>
+  <link rel="icon" href="/icon.png" />
+  <style>
+    :root {
+      --bg: #07111e;
+      --panel: #102038;
+      --card: #162b4a;
+      --border: rgba(148, 163, 184, 0.25);
+      --gold: #f5b942;
+      --gold-soft: #fde68a;
+      --teal: #2dd4bf;
+      --danger: #ef4444;
+      --ok: #22c55e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", Tahoma, Arial, "Noto Naskh Arabic", sans-serif;
+      overflow-x: hidden;
+    }
+    button, input, select { font-family: inherit; color: inherit; }
+
+    .view { display: none; min-height: 100dvh; width: 100%; }
+    .view.active { display: flex; flex-direction: column; }
+
+    /* Join & Lobby */
+    .center-view {
+      align-items: center;
+      justify-content: center;
+      padding: 20px 14px;
+      background:
+        radial-gradient(circle at 80% 10%, rgba(56, 189, 248, 0.14), transparent 45%),
+        radial-gradient(circle at 20% 20%, rgba(245, 185, 66, 0.16), transparent 42%),
+        var(--bg);
+    }
+    .join-card {
+      width: min(420px, 100%);
+      background: linear-gradient(180deg, #132541, #0b182b);
+      border: 1.5px solid rgba(245, 185, 66, 0.4);
+      border-radius: 20px;
+      padding: 22px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
+      text-align: center;
+    }
+    .join-card img { width: 68px; height: 68px; border-radius: 16px; margin: 0 auto; border: 2px solid rgba(245, 185, 66, 0.5); }
+    .join-card h1 { font-size: 1.5rem; color: var(--gold-soft); }
+    .field { display: flex; flex-direction: column; gap: 5px; text-align: right; }
+    .field label { font-size: 0.8rem; font-weight: 700; color: #cbd5e1; }
+    .input {
+      background: #081322;
+      border: 1.5px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 1rem;
+      font-weight: 700;
+      width: 100%;
+    }
+    .input:focus { outline: none; border-color: var(--gold); }
+    .input-code {
+      direction: ltr;
+      text-align: center;
+      font-family: Consolas, monospace;
+      font-size: 1.5rem;
+      letter-spacing: 6px;
+      text-transform: uppercase;
+      color: var(--gold-soft);
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      font-weight: 800;
+      font-size: 0.9rem;
+      padding: 10px 14px;
+      border-radius: 12px;
+      cursor: pointer;
+    }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-gold { background: linear-gradient(180deg, #f7c552, #d4961a); color: #0b1524; border-color: #fde68a; }
+    .btn-danger { background: rgba(239, 68, 68, 0.24); border-color: #ef4444; color: #fecaca; }
+    .btn-ok { background: rgba(34, 197, 94, 0.24); border-color: #22c55e; color: #bbf7d0; }
+    .btn-sky { background: rgba(56, 189, 248, 0.2); border-color: #38bdf8; color: #bae6fd; }
+    .btn-teal { background: rgba(20, 184, 166, 0.22); border-color: #2dd4bf; color: #99f6e4; }
+    .btn-sm { padding: 7px 10px; font-size: 0.78rem; border-radius: 10px; }
+    .err-msg { color: #fca5a5; font-size: 0.84rem; font-weight: 700; min-height: 18px; }
+
+    .lobby-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 220px;
+      overflow-y: auto;
+      text-align: right;
+    }
+    .lobby-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: rgba(8, 19, 34, 0.85);
+      border: 1px solid var(--border);
+      font-weight: 700;
+      font-size: 0.88rem;
+    }
+
+    /* Active Game Controller */
+    #gameView {
+      height: 100dvh;
+      overflow: hidden;
+    }
+    .hud-top {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 7px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .hud-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .me-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 900;
+      font-size: 0.9rem;
+    }
+    .swatch { width: 13px; height: 13px; border-radius: 50%; border: 2px solid #fff; flex-shrink: 0; }
+    .chips { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .chip {
+      font-size: 0.74rem;
+      font-weight: 800;
+      padding: 3px 7px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+    }
+    .chip-gold { background: rgba(245, 185, 66, 0.18); border-color: rgba(245, 185, 66, 0.5); color: var(--gold-soft); }
+    .turn-strip {
+      border-radius: 10px;
+      padding: 6px 10px;
+      font-size: 0.8rem;
+      font-weight: 800;
+      text-align: center;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border);
+    }
+    .turn-strip.my-turn {
+      background: rgba(34, 197, 94, 0.2);
+      border-color: #22c55e;
+      color: #dcfce7;
+      box-shadow: 0 0 12px rgba(34, 197, 94, 0.25);
+    }
+
+    .map-stage {
+      position: relative;
+      flex: 1;
+      min-height: 180px;
+      background: #0d2642;
+      overflow: hidden;
+    }
+    #miniMap {
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+    }
+    .map-tools {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      z-index: 5;
+    }
+    .map-tools button {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      background: rgba(7, 17, 30, 0.86);
+      font-size: 1rem;
+      font-weight: 900;
+    }
+    .map-list-btn {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      z-index: 5;
+      background: rgba(7, 17, 30, 0.9);
+      border: 1px solid rgba(245, 185, 66, 0.45);
+      color: var(--gold-soft);
+      font-size: 0.76rem;
+      padding: 7px 10px;
+      border-radius: 10px;
+      font-weight: 800;
+    }
+
+    .controls-bottom {
+      background: var(--panel);
+      border-top: 1px solid var(--border);
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .ctrl-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+    }
+    .ctrl-row .btn { flex: 1; min-width: 84px; padding: 9px 8px; font-size: 0.82rem; }
+    .deploy-btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; width: 100%; }
+    .deploy-btns button.active { background: var(--gold); color: #0b1524; border-color: #fde68a; }
+    .btn.banned { opacity: 0.5; border-color: #ef4444; color: #fca5a5; }
+
+    /* Toast */
+    #pToast {
+      position: fixed;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(16, 32, 56, 0.97);
+      border: 1.5px solid var(--gold);
+      color: #fff;
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 800;
+      z-index: 300;
+      display: none;
+      max-width: 92vw;
+      text-align: center;
+    }
+    #pToast.show { display: block; }
+
+    /* Overlays & Sheets */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(4, 10, 20, 0.88);
+      backdrop-filter: blur(5px);
+      z-index: 120;
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 10px;
+    }
+    .overlay.center { align-items: center; }
+    .overlay.open { display: flex; }
+    .sheet {
+      width: min(480px, 100%);
+      max-height: 88dvh;
+      overflow-y: auto;
+      background: linear-gradient(180deg, #132541, #0b182b);
+      border: 1.5px solid rgba(245, 185, 66, 0.45);
+      border-radius: 18px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .sheet h2 { font-size: 1.15rem; color: var(--gold-soft); }
+    .item-card {
+      background: rgba(7, 17, 30, 0.86);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .item-card.deal { border-color: var(--gold); }
+    .select-el {
+      width: 100%;
+      background: #0a1728;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 9px;
+      padding: 8px 10px;
+      font-size: 0.84rem;
+    }
+
+    /* Quiz */
+    .quiz-timer-wrap {
+      width: 100%;
+      height: 11px;
+      background: rgba(0, 0, 0, 0.45);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .quiz-timer-bar {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #22c55e, #f5b942);
+      transition: width 0.25s linear;
+    }
+    .quiz-timer-bar.urgent { background: linear-gradient(90deg, #ef4444, #f97316); }
+    .quiz-cats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .quiz-cats button { padding: 18px 10px; font-size: 1.05rem; }
+    .quiz-opts { display: flex; flex-direction: column; gap: 8px; }
+    .quiz-opt-btn {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-align: right;
+      padding: 13px 12px;
+      border-radius: 12px;
+      border: 1.5px solid var(--border);
+      background: #172e4f;
+      font-size: 0.92rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .quiz-opt-btn .num {
+      min-width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: rgba(245, 185, 66, 0.22);
+      border: 1px solid rgba(245, 185, 66, 0.6);
+      color: var(--gold-soft);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 900;
+    }
+    .quiz-opt-btn:disabled { opacity: 0.3; text-decoration: line-through; }
+
+    .city-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 11px;
+      border-radius: 10px;
+      background: rgba(8, 19, 34, 0.85);
+      border: 1px solid var(--border);
+      font-size: 0.86rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div id="pToast"></div>
+
+  <!-- 1) JOIN VIEW -->
+  <section id="joinView" class="view center-view active">
+    <div class="join-card">
+      <img src="/icon.png" alt="معارك" />
+      <h1>⚔ معارك — دخول الجوال</h1>
+      <p style="font-size:0.84rem;color:#cbd5e1;">أدخل رمز الغرفة الظاهر على الشاشة واكتب اسمك للانضمام</p>
+      <div class="field">
+        <label for="inpRoomCode">رمز الغرفة (4 أحرف/أرقام)</label>
+        <input id="inpRoomCode" class="input input-code" maxlength="4" placeholder="ABCD" autocomplete="off" />
+      </div>
+      <div class="field">
+        <label for="inpPlayerName">اسمك في المعركة</label>
+        <input id="inpPlayerName" class="input" maxlength="18" placeholder="مثلاً: خالد" />
+      </div>
+      <div id="joinErr" class="err-msg"></div>
+      <button type="button" class="btn btn-gold" id="btnJoinRoom" style="padding:13px;font-size:1.02rem;">⚔ انضم للمعركة</button>
+      <a href="/" class="btn btn-sm" style="text-decoration:none;margin-top:4px;">العودة للصفحة الرئيسية</a>
+    </div>
+  </section>
+
+  <!-- 2) LOBBY VIEW -->
+  <section id="lobbyView" class="view center-view">
+    <div class="join-card">
+      <h1>📡 غرفة: <span id="lobbyCode" style="font-family:Consolas,monospace;color:#99f6e4;direction:ltr;display:inline-block;">----</span></h1>
+      <p style="font-size:0.86rem;color:#cbd5e1;">أنت منضم باسم: <strong id="lobbyMyName" style="color:var(--gold-soft);">—</strong></p>
+      <div style="font-size:0.82rem;color:#94a3b8;">⏳ بانتظار بدء المعركة من شاشة العرض...</div>
+      <div class="lobby-list" id="lobbyPlayersList"></div>
+      <button type="button" class="btn btn-danger btn-sm" id="btnLeaveRoom">خروج / تغيير الغرفة</button>
+    </div>
+  </section>
+
+  <!-- 3) ACTIVE GAME VIEW -->
+  <section id="gameView" class="view">
+    <div class="hud-top">
+      <div class="hud-row">
+        <span class="me-badge"><span class="swatch" id="meSwatch"></span><span id="meName">—</span></span>
+        <div class="chips">
+          <span class="chip chip-gold">🪙 <span id="meGold">0</span></span>
+          <span class="chip">🗺 <span id="meLands">0</span></span>
+          <span class="chip">⚔ <span id="meTroops">0</span></span>
+          <span class="chip">جـ <span id="roundNum">1</span></span>
+        </div>
+      </div>
+      <div class="turn-strip" id="turnStrip">جاري تحميل حالة المعركة...</div>
+    </div>
+
+    <div class="map-stage" id="mapStage">
+      <canvas id="miniMap"></canvas>
+      <button type="button" class="map-list-btn" id="btnOpenCities">📋 المدن</button>
+      <div class="map-tools">
+        <button type="button" id="mZoomIn">+</button>
+        <button type="button" id="mZoomOut">−</button>
+        <button type="button" id="mZoomReset">↺</button>
+      </div>
+    </div>
+
+    <div class="controls-bottom">
+      <div id="reinforceRow" class="deploy-btns" style="display:none;">
+        <button type="button" class="btn btn-sm" data-amt="1">+1</button>
+        <button type="button" class="btn btn-sm" data-amt="3">+3</button>
+        <button type="button" class="btn btn-sm" data-amt="5">+5</button>
+        <button type="button" class="btn btn-sm" data-amt="all">الكل</button>
+      </div>
+      <div id="attackRow" class="ctrl-row" style="display:none;">
+        <button type="button" class="btn btn-danger" id="mBtnAttackQuiz">🧠 هجوم بالسؤال</button>
+        <button type="button" class="btn" id="mBtnAttackDice">🎲 نرد</button>
+        <button type="button" class="btn btn-sm" id="mBtnCancelSel" style="flex:0.5;">إلغاء</button>
+      </div>
+      <div class="ctrl-row">
+        <button type="button" class="btn btn-ok" id="mBtnNextPhase">المرحلة التالية ◄</button>
+        <button type="button" class="btn btn-gold" id="mBtnEndTurn">إنهاء الدور</button>
+      </div>
+      <div class="ctrl-row">
+        <button type="button" class="btn btn-sm" id="mBtnMarket" style="border-color:rgba(245,185,66,0.55);color:var(--gold-soft);">🛒 السوق (<span id="mMarketGold">0</span>)</button>
+        <button type="button" class="btn btn-sm btn-sky" id="mBtnVault">🧰 الخزينة (<span id="mVaultCnt">0</span>)</button>
+        <button type="button" class="btn btn-sm btn-teal" id="mBtnTruce">🤝 الهدنة (<span id="mTruceCnt">0</span>)</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Move Troops Sheet -->
+  <div id="moveOverlay" class="overlay">
+    <div class="sheet">
+      <h2 id="mMoveTitle">نقل الجنود</h2>
+      <p id="mMoveSub" style="font-size:0.86rem;color:#cbd5e1;"></p>
+      <div style="text-align:center;font-size:2.2rem;font-weight:900;color:var(--gold);" id="mMoveVal">1</div>
+      <input type="range" id="mMoveRange" min="1" max="1" value="1" style="width:100%;" />
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="btn" id="mBtnMoveCancel" style="flex:1;">إلغاء</button>
+        <button type="button" class="btn btn-gold" id="mBtnMoveConfirm" style="flex:2;">تأكيد النقل</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Market Sheet -->
+  <div id="marketOverlay" class="overlay">
+    <div class="sheet">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h2>🛒 سوق السلاح</h2>
+        <span class="chip chip-gold">رصيدك: <span id="shMarketGold">0</span> 🪙</span>
+      </div>
+      <div id="shMarketList" style="display:flex;flex-direction:column;gap:8px;"></div>
+      <button type="button" class="btn" id="btnCloseMMarket">إغلاق</button>
+    </div>
+  </div>
+
+  <!-- Vault Sheet -->
+  <div id="vaultOverlay" class="overlay">
+    <div class="sheet">
+      <h2>🧰 خزينة الأسلحة</h2>
+      <div id="shVaultList" style="display:flex;flex-direction:column;gap:8px;"></div>
+      <button type="button" class="btn" id="btnCloseMVault">إغلاق</button>
+    </div>
+  </div>
+
+  <!-- Truce Sheet -->
+  <div id="truceOverlay" class="overlay">
+    <div class="sheet">
+      <h2>🤝 الهدنة الدبلوماسية</h2>
+      <div id="shActiveTruces" style="display:flex;flex-direction:column;gap:6px;"></div>
+      <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+        <select id="shTruceTarget" class="select-el"></select>
+        <select id="shTruceDur" class="select-el">
+          <option value="2">2 جولات</option>
+          <option value="3" selected>3 جولات</option>
+          <option value="5">5 جولات</option>
+        </select>
+        <div id="shTruceHint" style="font-size:0.78rem;color:#cbd5e1;"></div>
+        <button type="button" class="btn btn-teal" id="shBtnProposeTruce">🤝 توقيع / عرض الهدنة</button>
+      </div>
+      <button type="button" class="btn" id="btnCloseMTruce">إغلاق</button>
+    </div>
+  </div>
+
+  <!-- Incoming Human Truce Modal -->
+  <div id="incomingTruceOverlay" class="overlay center" style="z-index:200;">
+    <div class="sheet" style="text-align:center;">
+      <h2>📜 عرض هدنة!</h2>
+      <p id="incomingTruceText" style="font-size:0.94rem;color:#e2e8f0;line-height:1.6;"></p>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="btn btn-ok" id="btnAcceptTruce" style="flex:1;">✅ أوافق</button>
+        <button type="button" class="btn btn-danger" id="btnDeclineTruce" style="flex:1;">❌ رفض</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- City List Sheet -->
+  <div id="citiesOverlay" class="overlay">
+    <div class="sheet">
+      <h2>📋 قائمة المدن (اضغط للاختيار)</h2>
+      <input id="citySearch" class="input" placeholder="ابحث باسم المدينة..." style="padding:9px 12px;font-size:0.88rem;" />
+      <div id="citiesList" style="display:flex;flex-direction:column;gap:6px;max-height:55dvh;overflow-y:auto;"></div>
+      <button type="button" class="btn" id="btnCloseCities">إغلاق</button>
+    </div>
+  </div>
+
+  <!-- Attack Video Skip Overlay -->
+  <div id="videoOverlay" class="overlay center" style="z-index:180;">
+    <div class="sheet" style="text-align:center;">
+      <h2 id="vidTitle">⚔️ مقدمة الهجوم</h2>
+      <p id="vidSub" style="font-size:0.88rem;color:#cbd5e1;">الفيديو يعمل الآن بالصوت على شاشة العرض...</p>
+      <button type="button" class="btn btn-gold" id="btnMobileSkipVideo" style="padding:14px;font-size:1.05rem;">⏭ تخطي الفيديو وبدء الأسئلة</button>
+    </div>
+  </div>
+
+  <!-- Quiz Overlay -->
+  <div id="quizOverlay" class="overlay center" style="z-index:190;">
+    <div class="sheet">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <h2 id="qTitle">سؤال المعركة</h2>
+        <span id="qTimerTxt" class="chip" style="background:rgba(239,68,68,0.25);border-color:#ef4444;">⏱ 30</span>
+      </div>
+      <div id="qScore" style="font-size:0.8rem;font-weight:800;text-align:center;color:#cbd5e1;"></div>
+      <div class="quiz-timer-wrap" id="qTimerWrap"><div class="quiz-timer-bar" id="qTimerBar"></div></div>
+      <div id="qTurnMsg" style="text-align:center;font-size:0.86rem;font-weight:800;padding:7px;border-radius:10px;background:rgba(255,255,255,0.06);"></div>
+
+      <div id="qPickerWrap" style="display:none;">
+        <div id="qDmgBadge" style="text-align:center;font-size:0.8rem;color:var(--gold-soft);margin-bottom:8px;font-weight:800;"></div>
+        <div class="quiz-cats" id="qCatsGrid"></div>
+      </div>
+
+      <div id="qQuestionWrap" style="display:none;">
+        <p id="qText" style="font-size:1.02rem;font-weight:800;line-height:1.55;margin-bottom:8px;"></p>
+        <div class="quiz-opts" id="qOptsList"></div>
+        <div id="qLifelines" style="display:flex;gap:8px;margin-top:8px;">
+          <button type="button" class="btn btn-sm" id="qBtnFifty" style="flex:1;">✂ حذف إجابتين (<span id="qFiftyNum">0</span>)</button>
+          <button type="button" class="btn btn-sm" id="qBtnSwap" style="flex:1;">🔄 تبديل (<span id="qSwapNum">0</span>)</button>
+        </div>
+      </div>
+
+      <div id="qFeedback" style="display:none;padding:10px;border-radius:10px;font-size:0.88rem;font-weight:800;text-align:center;"></div>
+      <button type="button" class="btn btn-sm btn-danger" id="qBtnSkip">انسحاب من الهجوم</button>
+    </div>
+  </div>
+
+  <!-- Victory Overlay -->
+  <div id="victoryOverlay" class="overlay center" style="z-index:250;">
+    <div class="sheet" style="text-align:center;">
+      <div style="font-size:3rem;">👑</div>
+      <h2 id="vicTitle">انتصار!</h2>
+      <p id="vicSub" style="color:#cbd5e1;font-size:0.9rem;"></p>
+      <button type="button" class="btn btn-gold" id="btnVicLeave">العودة للدخول</button>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const STORAGE_KEY = 'maarik_phone_session_v1';
+      const LOGICAL_W = 1200;
+      const LOGICAL_H = 750;
+      const TRUCE_AI_COST = { 2: 20, 3: 35, 5: 50 };
+      const WEAPON_ATK_IDS = ['missile', 'nuke'];
+
+      let ws = null;
+      let session = { code: '', token: '', name: '', seatIdx: -1 };
+      let snap = null;
+      let cachedPolys = null;
+      let lastTurnAlertKey = '';
+      let lastToastAtSeen = 0;
+
+      // View switcher
+      const views = {
+        join: document.getElementById('joinView'),
+        lobby: document.getElementById('lobbyView'),
+        game: document.getElementById('gameView')
+      };
+      function showView(v) {
+        Object.values(views).forEach((el) => el.classList.remove('active'));
+        views[v].classList.add('active');
+        if (v === 'game') setTimeout(resizeMiniMap, 40);
+      }
+
+      const toastEl = document.getElementById('pToast');
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('show');
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => toastEl.classList.remove('show'), 2400);
+      }
+
+      function saveSession() {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(session)); } catch (_) {}
+      }
+      function loadSession() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          return raw ? JSON.parse(raw) : null;
+        } catch (_) { return null; }
+      }
+      function clearSession() {
+        session = { code: '', token: '', name: '', seatIdx: -1 };
+        try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+      }
+
+      function sendAction(action, payload = {}) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'player:action', action, payload }));
+        } else {
+          showToast('انقطع الاتصال، جاري إعادة المحاولة...');
+        }
+      }
+
+      function connectAndJoin(code, name, token) {
+        const cleanCode = String(code || '').trim().toUpperCase();
+        if (cleanCode.length !== 4) {
+          document.getElementById('joinErr').textContent = 'أدخل رمز غرفة مكون من 4 أحرف/أرقام';
+          return;
+        }
+        document.getElementById('joinErr').textContent = 'جاري الاتصال...';
+        if (ws) { try { ws.close(); } catch (_) {} }
+
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        ws = new WebSocket(`${proto}//${location.host}/ws`);
+        ws.addEventListener('open', () => {
+          ws.send(JSON.stringify({ type: 'player:join', code: cleanCode, name: name || '', token: token || '' }));
+        });
+        ws.addEventListener('message', (ev) => {
+          let msg;
+          try { msg = JSON.parse(ev.data); } catch (_) { return; }
+          if (msg.type === 'error') {
+            document.getElementById('joinErr').textContent = msg.message || 'خطأ في الدخول';
+            showView('join');
+            return;
+          }
+          if (msg.type === 'room:kicked') {
+            clearSession();
+            document.getElementById('joinErr').textContent = msg.message || 'تم إخراجك';
+            showView('join');
+            return;
+          }
+          if (msg.type === 'player:joined') {
+            session.code = msg.code;
+            session.token = msg.token;
+            session.name = msg.name;
+            session.seatIdx = msg.seatIdx;
+            saveSession();
+            document.getElementById('lobbyCode').textContent = msg.code;
+            document.getElementById('lobbyMyName').textContent = msg.name;
+            document.getElementById('joinErr').textContent = '';
+            showView(msg.started ? 'game' : 'lobby');
+            return;
+          }
+          if (msg.type === 'room:lobby') {
+            const list = document.getElementById('lobbyPlayersList');
+            list.innerHTML = (msg.players || []).map((p, i) =>
+              `<div class="lobby-row"><span>${i + 1}. ${p.name}</span><span style="font-size:0.75rem;color:${p.connected ? '#86efac' : '#94a3b8'};">${p.connected ? 'متصل' : 'فصل'}</span></div>`
+            ).join('');
+            return;
+          }
+          if (msg.type === 'room:started') {
+            session.seatIdx = msg.seatIdx;
+            saveSession();
+            showView('game');
+            return;
+          }
+          if (msg.type === 'room:state') {
+            applySnapshot(msg.snapshot);
+          }
+        });
+        ws.addEventListener('close', () => {
+          if (session.token && session.code) {
+            setTimeout(() => {
+              if (session.token && session.code) connectAndJoin(session.code, session.name, session.token);
+            }, 2200);
+          }
+        });
+      }
+
+      // Join & Leave buttons
+      const urlRoom = new URLSearchParams(location.search).get('room');
+      const saved = loadSession();
+      if (urlRoom) {
+        document.getElementById('inpRoomCode').value = urlRoom.toUpperCase();
+        if (saved && saved.name) document.getElementById('inpPlayerName').value = saved.name;
+        if (saved && saved.code === urlRoom.toUpperCase() && saved.token) {
+          connectAndJoin(saved.code, saved.name, saved.token);
+        }
+      } else if (saved && saved.code && saved.token) {
+        document.getElementById('inpRoomCode').value = saved.code;
+        document.getElementById('inpPlayerName').value = saved.name || '';
+        connectAndJoin(saved.code, saved.name, saved.token);
+      }
+
+      document.getElementById('btnJoinRoom').addEventListener('click', () => {
+        const c = document.getElementById('inpRoomCode').value.trim().toUpperCase();
+        const n = document.getElementById('inpPlayerName').value.trim();
+        const useToken = (saved && saved.code === c) ? saved.token : '';
+        connectAndJoin(c, n, useToken);
+      });
+      document.getElementById('btnLeaveRoom').addEventListener('click', () => {
+        clearSession();
+        if (ws) { try { ws.close(); } catch (_) {} }
+        showView('join');
+      });
+      document.getElementById('btnVicLeave').addEventListener('click', () => {
+        clearSession();
+        if (ws) { try { ws.close(); } catch (_) {} }
+        showView('join');
+      });
+
+      // Helpers for snapshot
+      function getP(id) { return snap ? snap.players.find((x) => x.id === id) : null; }
+      function getT(id) { return snap ? snap.territories.find((x) => x.id === id) : null; }
+      function hasTruce(a, b) {
+        if (!snap || a === -1 || b === -1 || a === b) return false;
+        const lo = Math.min(a, b), hi = Math.max(a, b);
+        return (snap.truces || []).some((tr) => tr.a === lo && tr.b === hi && tr.roundsLeft > 0);
+      }
+      function myTrucesCount() {
+        if (!snap) return 0;
+        return (snap.truces || []).filter((tr) => tr.roundsLeft > 0 && (tr.a === session.seatIdx || tr.b === session.seatIdx)).length;
+      }
+      function vaultTotal(p) {
+        if (!p || !p.vault) return 0;
+        return Object.values(p.vault).reduce((s, n) => s + (n || 0), 0);
+      }
+      function areConnectedOwned(fromId, toId, ownerId) {
+        if (!snap || fromId === toId) return false;
+        const vis = new Set([fromId]), q = [fromId];
+        while (q.length) {
+          const cur = q.shift();
+          const t = getT(cur);
+          if (!t) continue;
+          for (const aid of (t.adj || [])) {
+            if (vis.has(aid)) continue;
+            const n = getT(aid);
+            if (n && n.owner === ownerId) {
+              if (aid === toId) return true;
+              vis.add(aid); q.push(aid);
+            }
+          }
+        }
+        return false;
+      }
+
+      // Interactive mini-map canvas with pinch-zoom & pan
+      const canvas = document.getElementById('miniMap');
+      const ctx = canvas.getContext('2d');
+      const cam = { scale: 1, tx: 0, ty: 0, dragging: false, moved: false, pid: null, sx: 0, sy: 0, stx: 0, sty: 0 };
+      const touches = new Map();
+      let pinchD = 0, pinchScale = 1;
+
+      function clampCam() {
+        cam.scale = Math.max(1, Math.min(3.5, cam.scale));
+        if (cam.scale <= 1.01) { cam.scale = 1; cam.tx = 0; cam.ty = 0; return; }
+        cam.tx = Math.min(0, Math.max(LOGICAL_W * (1 - cam.scale), cam.tx));
+        cam.ty = Math.min(0, Math.max(LOGICAL_H * (1 - cam.scale), cam.ty));
+      }
+      function zoomAt(factor, lx, ly) {
+        const os = cam.scale;
+        const ns = Math.max(1, Math.min(3.5, os * factor));
+        const wx = (lx - cam.tx) / os, wy = (ly - cam.ty) / os;
+        cam.scale = ns; cam.tx = lx - wx * ns; cam.ty = ly - wy * ns;
+        clampCam(); drawMiniMap();
+      }
+      function resizeMiniMap() {
+        const stage = document.getElementById('mapStage');
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.max(1, Math.floor(stage.clientWidth * dpr));
+        canvas.height = Math.max(1, Math.floor(stage.clientHeight * dpr));
+        drawMiniMap();
+      }
+      window.addEventListener('resize', resizeMiniMap);
+
+      function pointInPoly(x, y, poly) {
+        let inside = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+          const xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+          const inter = ((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / ((yj - yi) || 1e-6) + xi);
+          if (inter) inside = !inside;
+        }
+        return inside;
+      }
+      function screenToWorld(clientX, clientY) {
+        const r = canvas.getBoundingClientRect();
+        const lx = ((clientX - r.left) / (r.width || 1)) * LOGICAL_W;
+        const ly = ((clientY - r.top) / (r.height || 1)) * LOGICAL_H;
+        return { lx, ly, wx: (lx - cam.tx) / cam.scale, wy: (ly - cam.ty) / cam.scale };
+      }
+
+      function drawMiniMap() {
+        if (!snap || !canvas.width || !canvas.height) return;
+        const w = canvas.width, h = canvas.height;
+        ctx.save();
+        ctx.clearRect(0, 0, w, h);
+        ctx.scale(w / LOGICAL_W, h / LOGICAL_H);
+        ctx.translate(cam.tx, cam.ty);
+        ctx.scale(cam.scale, cam.scale);
+
+        ctx.fillStyle = snap.theme === 'atlas' ? '#89bddb' : '#0f2947';
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        const sel = snap.selectedId ? getT(snap.selectedId) : null;
+        const tgt = snap.targetId ? getT(snap.targetId) : null;
+        const curId = snap.currentPlayerIdx;
+        const isMineTurn = curId === session.seatIdx;
+
+        snap.territories.forEach((t, idx) => {
+          const poly = cachedPolys ? cachedPolys[idx] : null;
+          const owner = t.owner === -1 ? null : getP(t.owner);
+          const isSel = sel && sel.id === t.id;
+          const isTgt = tgt && tgt.id === t.id;
+          const isAtkOk = isMineTurn && snap.phase === 'attack' && sel && sel.owner === curId && (sel.adj || []).includes(t.id) && t.owner !== curId && !hasTruce(curId, t.owner);
+          const isMoveOk = isMineTurn && snap.phase === 'fortify' && sel && sel.owner === curId && t.owner === curId && t.id !== sel.id && areConnectedOwned(sel.id, t.id, curId);
+
+          if (poly && poly.length >= 3) {
+            ctx.beginPath();
+            poly.forEach((pt, i) => i === 0 ? ctx.moveTo(pt[0], pt[1]) : ctx.lineTo(pt[0], pt[1]));
+            ctx.closePath();
+            ctx.fillStyle = owner ? owner.color : '#cbd5e1';
+            ctx.globalAlpha = isSel || isTgt ? 1 : 0.88;
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = isSel || isTgt ? '#fde047' : (isAtkOk ? '#fecaca' : (isMoveOk ? '#bbf7d0' : '#0f172a'));
+            ctx.lineWidth = isSel || isTgt ? 5 : (isAtkOk || isMoveOk ? 3.5 : 2);
+            ctx.stroke();
+          }
+
+          // Badge
+          ctx.beginPath();
+          ctx.arc(t.x, t.y, t.owner === -1 ? 10 : 16, 0, Math.PI * 2);
+          ctx.fillStyle = isSel ? '#f59e0b' : (owner ? owner.color : '#fefce8');
+          ctx.fill();
+          ctx.lineWidth = isTgt ? 3.5 : 2;
+          ctx.strokeStyle = isTgt ? '#ef4444' : '#0f172a';
+          ctx.stroke();
+
+          if (t.owner !== -1) {
+            ctx.font = 'bold 14px Tahoma, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = '#fff';
+            ctx.fillText(String(t.troops), t.x, t.y + 1);
+            if (owner && owner.capitalId === t.id) {
+              ctx.font = '13px Tahoma, sans-serif';
+              ctx.fillText('👑', t.x, t.y - 20);
+            }
+          }
+          ctx.font = 'bold 11px Tahoma, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+          ctx.strokeText(t.name, t.x, t.y + 24);
+          ctx.fillStyle = '#fff';
+          ctx.fillText(t.name, t.x, t.y + 24);
+        });
+
+        if (sel && tgt) {
+          ctx.beginPath();
+          ctx.moveTo(sel.x, sel.y);
+          ctx.lineTo(tgt.x, tgt.y);
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 5;
+          ctx.setLineDash([8, 6]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        ctx.restore();
+      }
+
+      document.getElementById('mZoomIn').addEventListener('click', () => zoomAt(1.3, LOGICAL_W / 2, LOGICAL_H / 2));
+      document.getElementById('mZoomOut').addEventListener('click', () => zoomAt(1 / 1.3, LOGICAL_W / 2, LOGICAL_H / 2));
+      document.getElementById('mZoomReset').addEventListener('click', () => { cam.scale = 1; cam.tx = 0; cam.ty = 0; drawMiniMap(); });
+
+      canvas.addEventListener('pointerdown', (e) => {
+        touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (touches.size === 2) {
+          const pts = Array.from(touches.values());
+          pinchD = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
+          pinchScale = cam.scale;
+          cam.dragging = false; cam.moved = true;
+          return;
+        }
+        const pt = screenToWorld(e.clientX, e.clientY);
+        cam.dragging = true; cam.moved = false; cam.pid = e.pointerId;
+        cam.sx = pt.lx; cam.sy = pt.ly; cam.stx = cam.tx; cam.sty = cam.ty;
+      });
+      canvas.addEventListener('pointermove', (e) => {
+        if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (touches.size === 2) {
+          const pts = Array.from(touches.values());
+          const cd = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
+          const mid = screenToWorld((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
+          zoomAt((pinchScale * (cd / pinchD)) / cam.scale, mid.lx, mid.ly);
+          cam.moved = true;
+          return;
+        }
+        if (cam.dragging && e.pointerId === cam.pid) {
+          const pt = screenToWorld(e.clientX, e.clientY);
+          const dx = pt.lx - cam.sx, dy = pt.ly - cam.sy;
+          if (!cam.moved && Math.hypot(dx, dy) > 8) cam.moved = true;
+          if (cam.moved && cam.scale > 1.01) {
+            cam.tx = cam.stx + dx; cam.ty = cam.sty + dy;
+            clampCam(); drawMiniMap();
+          }
+        }
+      });
+      canvas.addEventListener('pointerup', (e) => {
+        touches.delete(e.pointerId);
+        if (cam.dragging && e.pointerId === cam.pid) {
+          const wasMoved = cam.moved;
+          cam.dragging = false; cam.pid = null;
+          if (!wasMoved && snap && snap.currentPlayerIdx === session.seatIdx && !snap.gameOver) {
+            const pt = screenToWorld(e.clientX, e.clientY);
+            let hit = null;
+            for (const t of snap.territories) {
+              if (Math.hypot(pt.wx - t.x, pt.wy - t.y) <= 28) { hit = t.id; break; }
+            }
+            if (!hit && cachedPolys) {
+              for (let i = 0; i < snap.territories.length; i++) {
+                if (cachedPolys[i] && pointInPoly(pt.wx, pt.wy, cachedPolys[i])) { hit = snap.territories[i].id; break; }
+              }
+            }
+            if (hit) sendAction('clickTerritory', { tid: hit });
+          }
+        }
+      });
+      canvas.addEventListener('pointercancel', (e) => { touches.delete(e.pointerId); cam.dragging = false; });
+
+      // Apply Host Snapshot to Phone UI
+      function applySnapshot(s) {
+        if (!s) return;
+        snap = s;
+        if (s.mapPolys) cachedPolys = s.mapPolys;
+        if (s.started && views.lobby.classList.contains('active')) showView('game');
+
+        if (s.toast && s.toast.at > lastToastAtSeen) {
+          lastToastAtSeen = s.toast.at;
+          showToast(s.toast.msg);
+        }
+
+        const me = getP(session.seatIdx);
+        const cur = getP(s.currentPlayerIdx);
+        const isMyTurn = !!(me && cur && cur.id === me.id && !s.gameOver);
+        const isMyQuiz = !!(s.quiz && s.quiz.active && s.quiz.activePlayerId === session.seatIdx);
+
+        // Vibrate alert once when turn or quiz defense starts
+        const alertKey = isMyQuiz ? `q_${s.quiz.stage}_${s.quiz.questionText.slice(0, 12)}` : (isMyTurn ? `t_${s.round}_${s.phase}` : '');
+        if (alertKey && alertKey !== lastTurnAlertKey && navigator.vibrate) {
+          try { navigator.vibrate(100); } catch (_) {}
+          lastTurnAlertKey = alertKey;
+        }
+
+        if (me) {
+          document.getElementById('meSwatch').style.background = me.color;
+          document.getElementById('meName').textContent = me.name;
+          document.getElementById('meGold').textContent = me.gold;
+          document.getElementById('meLands').textContent = me.terrCount;
+          document.getElementById('meTroops').textContent = me.troopCount;
+        }
+        document.getElementById('roundNum').textContent = s.round;
+
+        const strip = document.getElementById('turnStrip');
+        strip.classList.toggle('my-turn', isMyTurn);
+        if (!s.started) {
+          strip.textContent = 'بانتظار بدء المعركة...';
+        } else if (s.gameOver) {
+          strip.textContent = `انتهت المعركة! الفائز: ${s.winnerName}`;
+        } else if (isMyTurn) {
+          if (s.phase === 'claim') strip.textContent = '🟢 دورك: اختر مدينة رمادية لتكون عاصمتك!';
+          else if (s.phase === 'reinforce') strip.textContent = `🟢 دورك — تعزيز: وزّع ${s.reinforcements} جنود على مدنك`;
+          else if (s.phase === 'fortify') strip.textContent = '🟢 دورك — نقل الجنود بين مدنك أو انتقل للهجوم';
+          else strip.textContent = `🟢 دورك — هجوم (${s.maxAttacks - s.attacksUsed}/${s.maxAttacks}) · سلاح (${s.maxWeaponAttacks - s.weaponAttacksUsed}/${s.maxWeaponAttacks})`;
+        } else {
+          strip.textContent = `⏳ دور: ${cur ? cur.name : '—'}${cur && cur.isAI ? ' (بوت)' : ''}`;
+        }
+
+        // Phase Controls
+        document.getElementById('reinforceRow').style.display = (isMyTurn && s.phase === 'reinforce') ? 'grid' : 'none';
+        document.querySelectorAll('#reinforceRow button').forEach((b) => {
+          b.classList.toggle('active', b.dataset.amt === String(s.deployAmount));
+        });
+
+        const atkRow = document.getElementById('attackRow');
+        atkRow.style.display = (isMyTurn && s.phase === 'attack') ? 'flex' : 'none';
+        const canAtk = isMyTurn && s.phase === 'attack' && s.selectedId && s.targetId;
+        const tgtObj = s.targetId ? getT(s.targetId) : null;
+        const isEmptyTgt = !!(tgtObj && tgtObj.owner === -1);
+        const btnQ = document.getElementById('mBtnAttackQuiz');
+        const btnD = document.getElementById('mBtnAttackDice');
+        btnQ.disabled = !canAtk;
+        btnQ.textContent = isEmptyTgt ? '🚩 استيلاء مباشر' : '🧠 هجوم بالسؤال';
+        btnD.disabled = !canAtk || isEmptyTgt;
+        btnD.style.display = isEmptyTgt ? 'none' : 'inline-flex';
+
+        const nextBtn = document.getElementById('mBtnNextPhase');
+        nextBtn.disabled = !isMyTurn || s.phase === 'claim';
+        nextBtn.textContent = s.phase === 'attack' ? '🔄 نقل الجنود' : (s.phase === 'reinforce' ? 'التالي ◄' : 'إلى الهجوم ◄');
+        document.getElementById('mBtnEndTurn').disabled = !isMyTurn || s.phase === 'claim';
+
+        const isBanned = !!(me && me.marketBannedThisTurn);
+        const mBtn = document.getElementById('mBtnMarket');
+        const vBtn = document.getElementById('mBtnVault');
+        document.getElementById('mMarketGold').textContent = me ? me.gold : 0;
+        document.getElementById('mVaultCnt').textContent = vaultTotal(me);
+        document.getElementById('mTruceCnt').textContent = myTrucesCount();
+        mBtn.disabled = !isMyTurn || s.phase === 'claim' || isBanned;
+        vBtn.disabled = !isMyTurn || s.phase === 'claim' || isBanned;
+        mBtn.classList.toggle('banned', isBanned);
+        vBtn.classList.toggle('banned', isBanned);
+        document.getElementById('mBtnTruce').disabled = !isMyTurn || s.phase === 'claim';
+
+        // Move Modal
+        const moveOv = document.getElementById('moveOverlay');
+        if (isMyTurn && s.pendingMove) {
+          const pm = s.pendingMove;
+          document.getElementById('mMoveTitle').textContent = pm.isConquest ? `🎉 احتلال «${pm.toName}»` : `↔ نقل إلى «${pm.toName}»`;
+          document.getElementById('mMoveSub').textContent = `من «${pm.fromName}» إلى «${pm.toName}»:`;
+          const rng = document.getElementById('mMoveRange');
+          if (!moveOv.classList.contains('open')) {
+            rng.min = pm.min; rng.max = pm.max; rng.value = pm.max;
+            document.getElementById('mMoveVal').textContent = pm.max;
+          }
+          document.getElementById('mBtnMoveCancel').style.display = pm.isConquest ? 'none' : 'inline-flex';
+          moveOv.classList.add('open');
+        } else {
+          moveOv.classList.remove('open');
+        }
+
+        // Incoming Human Truce Offer
+        const trOv = document.getElementById('incomingTruceOverlay');
+        if (s.pendingHumanTruce && s.pendingHumanTruce.targetId === session.seatIdx) {
+          document.getElementById('incomingTruceText').textContent =
+            `يعرض عليك «${s.pendingHumanTruce.fromName}» عقد هدنة متبادلة لمدة ${s.pendingHumanTruce.rounds} جولات! هل توافق؟`;
+          trOv.classList.add('open');
+        } else {
+          trOv.classList.remove('open');
+        }
+
+        // Video Skip Overlay
+        const vidOv = document.getElementById('videoOverlay');
+        if (s.video && s.video.active) {
+          document.getElementById('vidTitle').textContent = s.video.isCapital ? `👑 هجوم على عاصمة «${s.video.toName}»` : `⚔️ هجوم على «${s.video.toName}»`;
+          const isAtk = s.video.attackerId === session.seatIdx;
+          document.getElementById('btnMobileSkipVideo').style.display = isAtk ? 'inline-flex' : 'none';
+          document.getElementById('vidSub').textContent = isAtk ? 'اضغط لتخطي الفيديو وبدء الأسئلة فوراً على جوالك:' : 'مقدمة الهجوم تعمل الآن على الشاشة...';
+          vidOv.classList.add('open');
+        } else {
+          vidOv.classList.remove('open');
+        }
+
+        // Quiz Overlay
+        const qOv = document.getElementById('quizOverlay');
+        if (s.quiz && s.quiz.active) {
+          const q = s.quiz;
+          const isActive = q.activePlayerId === session.seatIdx;
+          document.getElementById('qScore').textContent = `⚔ ${q.fromName} (${q.fromTroops})  ضد  🛡 ${q.toName} (${q.toTroops})`;
+          document.getElementById('qTurnMsg').textContent = isActive
+            ? '🟢 دورك للإجابة الآن!'
+            : `⏳ دور الإجابة: ${q.activeName}`;
+          document.getElementById('qTurnMsg').style.color = q.activeColor;
+          document.getElementById('qBtnSkip').style.display = (s.currentPlayerIdx === session.seatIdx) ? 'inline-flex' : 'none';
+
+          const pWrap = document.getElementById('qPickerWrap');
+          const quWrap = document.getElementById('qQuestionWrap');
+          const fb = document.getElementById('qFeedback');
+          const tWrap = document.getElementById('qTimerWrap');
+          const tTxt = document.getElementById('qTimerTxt');
+
+          if (q.stage === 'picker') {
+            document.getElementById('qTitle').textContent = isActive ? 'اختر قسماً للبدء' : 'بانتظار اختيار القسم...';
+            tWrap.style.display = 'none'; tTxt.style.display = 'none';
+            quWrap.style.display = 'none'; fb.style.display = 'none';
+            pWrap.style.display = 'block';
+            document.getElementById('qDmgBadge').textContent = `الضرر عند الإجابة الصحيحة: -${q.dmg} جنود`;
+            const cg = document.getElementById('qCatsGrid');
+            cg.innerHTML = '';
+            (q.twoCats || []).forEach((c) => {
+              const b = document.createElement('button');
+              b.type = 'button'; b.className = 'btn btn-gold';
+              b.textContent = `${c.icon} ${c.name}`;
+              b.disabled = !isActive;
+              b.onclick = () => sendAction('pickQuizCategory', { catId: c.id });
+              cg.appendChild(b);
+            });
+          } else {
+            document.getElementById('qTitle').textContent = `${q.catIcon} ${q.catName}`;
+            pWrap.style.display = 'none';
+            quWrap.style.display = 'block';
+            tWrap.style.display = 'block'; tTxt.style.display = 'inline-flex';
+            tTxt.textContent = `⏱ ${q.timeLeft}`;
+            const bar = document.getElementById('qTimerBar');
+            bar.style.width = `${Math.max(0, (q.timeLeft / (q.maxTime || 30)) * 100)}%`;
+            bar.classList.toggle('urgent', q.timeLeft <= 5);
+            document.getElementById('qText').textContent = q.questionText;
+
+            const ol = document.getElementById('qOptsList');
+            ol.innerHTML = '';
+            (q.options || []).forEach((opt, idx) => {
+              const hidden = (q.hiddenWrongIndices || []).includes(idx);
+              const b = document.createElement('button');
+              b.type = 'button'; b.className = 'quiz-opt-btn';
+              b.innerHTML = `<span class="num">${idx + 1}</span><span>${opt}</span>`;
+              b.disabled = !isActive || q.stage === 'feedback' || hidden;
+              b.onclick = () => sendAction('answerQuiz', { idx });
+              ol.appendChild(b);
+            });
+            document.getElementById('qLifelines').style.display = isActive && q.stage === 'question' ? 'flex' : 'none';
+            document.getElementById('qFiftyNum').textContent = q.fiftyLeft || 0;
+            document.getElementById('qSwapNum').textContent = q.swapLeft || 0;
+            document.getElementById('qBtnFifty').disabled = !(q.fiftyLeft > 0);
+            document.getElementById('qBtnSwap').disabled = !(q.swapLeft > 0);
+
+            if (q.stage === 'feedback' && q.feedbackText) {
+              fb.style.display = 'block';
+              fb.style.background = q.feedbackOk ? 'rgba(34,197,94,0.2)' : 'rgba(239,68,68,0.2)';
+              fb.style.color = q.feedbackOk ? '#bbf7d0' : '#fecaca';
+              fb.textContent = q.feedbackText;
+            } else {
+              fb.style.display = 'none';
+            }
+          }
+          qOv.classList.add('open');
+        } else {
+          qOv.classList.remove('open');
+        }
+
+        // Victory
+        const vOv = document.getElementById('victoryOverlay');
+        if (s.gameOver) {
+          document.getElementById('vicTitle').textContent = `انتصار ${s.winnerName}!`;
+          document.getElementById('vicSub').textContent = `انتهت المعركة في الجولة ${s.round}`;
+          vOv.classList.add('open');
+        } else {
+          vOv.classList.remove('open');
+        }
+
+        // Keep open sheets fresh
+        if (document.getElementById('marketOverlay').classList.contains('open')) renderMarketSheet();
+        if (document.getElementById('vaultOverlay').classList.contains('open')) renderVaultSheet();
+        if (document.getElementById('truceOverlay').classList.contains('open')) renderTruceSheet();
+
+        drawMiniMap();
+      }
+
+      // Control button bindings
+      document.querySelectorAll('#reinforceRow button').forEach((b) => {
+        b.addEventListener('click', () => sendAction('setDeployAmount', { amount: b.dataset.amt }));
+      });
+      document.getElementById('mBtnAttackQuiz').addEventListener('click', () => sendAction('executeAttack', { useDiceOnly: false }));
+      document.getElementById('mBtnAttackDice').addEventListener('click', () => sendAction('executeAttack', { useDiceOnly: true }));
+      document.getElementById('mBtnCancelSel').addEventListener('click', () => sendAction('cancelSelection'));
+      document.getElementById('mBtnNextPhase').addEventListener('click', () => sendAction('nextPhase'));
+      document.getElementById('mBtnEndTurn').addEventListener('click', () => sendAction('endTurn'));
+      document.getElementById('mMoveRange').addEventListener('input', (e) => {
+        document.getElementById('mMoveVal').textContent = e.target.value;
+      });
+      document.getElementById('mBtnMoveConfirm').addEventListener('click', () => {
+        sendAction('confirmMove', { amount: parseInt(document.getElementById('mMoveRange').value, 10) });
+      });
+      document.getElementById('mBtnMoveCancel').addEventListener('click', () => sendAction('cancelMove'));
+      document.getElementById('btnMobileSkipVideo').addEventListener('click', () => sendAction('skipVideo'));
+      document.getElementById('qBtnFifty').addEventListener('click', () => sendAction('useFiftyFifty'));
+      document.getElementById('qBtnSwap').addEventListener('click', () => sendAction('useSwapQuestion'));
+      document.getElementById('qBtnSkip').addEventListener('click', () => sendAction('skipQuiz'));
+      document.getElementById('btnAcceptTruce').addEventListener('click', () => sendAction('respondHumanTruce', { accept: true }));
+      document.getElementById('btnDeclineTruce').addEventListener('click', () => sendAction('respondHumanTruce', { accept: false }));
+
+      // Market / Vault / Truce / Cities Sheets
+      function targetOptionsFor(item, me) {
+        if (!snap || !me) return [];
+        if (item.type === 'ally') return snap.territories.filter((t) => t.owner === me.id).map((t) => ({ val: t.id, label: `${t.name} (${t.troops} جنود)` }));
+        if (item.type === 'any_enemy') return snap.territories.filter((t) => t.owner !== me.id && t.owner !== -1 && !hasTruce(me.id, t.owner)).map((t) => ({ val: t.id, label: `${t.name} (${t.troops} جنود)` }));
+        if (item.type === 'enemy_player') return snap.players.filter((p) => p.alive && p.id !== me.id && !hasTruce(me.id, p.id)).map((p) => ({ val: p.id, label: `${p.name} (${p.gold} 🪙)` }));
+        return [];
+      }
+
+      function renderMarketSheet() {
+        const me = getP(session.seatIdx);
+        if (!snap || !me) return;
+        document.getElementById('shMarketGold').textContent = me.gold;
+        const box = document.getElementById('shMarketList');
+        box.innerHTML = '';
+        (snap.market.items || []).forEach((item) => {
+          const isDeal = item.id === snap.market.dealId;
+          const opts = targetOptionsFor(item, me);
+          const isAtk = WEAPON_ATK_IDS.includes(item.id);
+          const weapOk = !isAtk || snap.weaponAttacksUsed < snap.maxWeaponAttacks;
+          const canBuy = me.gold >= item.price;
+          const canUse = canBuy && weapOk && (item.type === 'pool' || opts.length > 0);
+          const card = document.createElement('div');
+          card.className = 'item-card' + (isDeal ? ' deal' : '');
+          card.innerHTML = `
+            <div style="display:flex;justify-content:space-between;font-weight:800;">
+              <span>${item.icon} ${item.name}</span>
+              ${isDeal ? '<span style="color:#f87171;font-size:0.74rem;">خصم -30%</span>' : ''}
+            </div>
+            <div style="font-size:0.78rem;color:#94a3b8;">${item.desc}</div>
+            ${opts.length ? `<select class="select-el">${opts.map((o) => `<option value="${o.val}">${o.label}</option>`).join('')}</select>` : ''}
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn btn-gold btn-sm" style="flex:1;" ${canUse ? '' : 'disabled'} data-act="use">استخدام (${item.price} 🪙)</button>
+              <button type="button" class="btn btn-sky btn-sm" ${canBuy ? '' : 'disabled'} data-act="store">🧰 حفظ</button>
+            </div>
+          `;
+          const sel = card.querySelector('select');
+          card.querySelector('[data-act="use"]').onclick = () => sendAction('buyMarket', { itemId: item.id, storeInVault: false, targetId: sel ? sel.value : null });
+          card.querySelector('[data-act="store"]').onclick = () => sendAction('buyMarket', { itemId: item.id, storeInVault: true });
+          box.appendChild(card);
+        });
+      }
+
+      function renderVaultSheet() {
+        const me = getP(session.seatIdx);
+        if (!snap || !me) return;
+        const box = document.getElementById('shVaultList');
+        box.innerHTML = '';
+        (snap.market.items || []).forEach((item) => {
+          const cnt = (me.vault && me.vault[item.id]) || 0;
+          const opts = targetOptionsFor(item, me);
+          const isAtk = WEAPON_ATK_IDS.includes(item.id);
+          const weapOk = !isAtk || snap.weaponAttacksUsed < snap.maxWeaponAttacks;
+          const canUse = cnt > 0 && weapOk && (item.type === 'pool' || opts.length > 0);
+          const card = document.createElement('div');
+          card.className = 'item-card';
+          card.innerHTML = `
+            <div style="display:flex;justify-content:space-between;font-weight:800;">
+              <span>${item.icon} ${item.name}</span>
+              <span class="chip">× ${cnt}</span>
+            </div>
+            ${cnt > 0 && opts.length ? `<select class="select-el">${opts.map((o) => `<option value="${o.val}">${o.label}</option>`).join('')}</select>` : ''}
+            <button type="button" class="btn btn-sky btn-sm" ${canUse ? '' : 'disabled'}>🚀 استخدام من الخزينة</button>
+          `;
+          const sel = card.querySelector('select');
+          card.querySelector('button').onclick = () => sendAction('useVault', { itemId: item.id, targetId: sel ? sel.value : null });
+          box.appendChild(card);
+        });
+      }
+
+      function renderTruceSheet() {
+        const me = getP(session.seatIdx);
+        if (!snap || !me) return;
+        const actBox = document.getElementById('shActiveTruces');
+        const active = (snap.truces || []).filter((tr) => tr.roundsLeft > 0);
+        actBox.innerHTML = active.length ? '' : '<div style="font-size:0.8rem;color:#94a3b8;">لا توجد هدن نشطة حالياً</div>';
+        active.forEach((tr) => {
+          const pa = getP(tr.a), pb = getP(tr.b);
+          if (!pa || !pb) return;
+          const mine = tr.a === me.id || tr.b === me.id;
+          const otherId = tr.a === me.id ? tr.b : tr.a;
+          const row = document.createElement('div');
+          row.className = 'item-card';
+          row.style.flexDirection = 'row';
+          row.style.justifyContent = 'space-between';
+          row.style.alignItems = 'center';
+          row.innerHTML = `<span style="font-size:0.84rem;font-weight:700;">🤝 ${pa.name} ↔ ${pb.name} (${tr.roundsLeft})</span>${mine ? '<button type="button" class="btn btn-danger btn-sm">كسر</button>' : ''}`;
+          const kb = row.querySelector('button');
+          if (kb) kb.onclick = () => sendAction('breakTruce', { otherId });
+          actBox.appendChild(row);
+        });
+        const sel = document.getElementById('shTruceTarget');
+        const cands = snap.players.filter((p) => p.alive && p.id !== me.id && !hasTruce(me.id, p.id));
+        sel.innerHTML = cands.map((p) => `<option value="${p.id}">${p.name} (${p.isAI ? 'بوت' : 'بشري'})</option>`).join('');
+        updateMobileTruceHint();
+      }
+
+      function updateMobileTruceHint() {
+        const sel = document.getElementById('shTruceTarget');
+        const dur = parseInt(document.getElementById('shTruceDur').value, 10) || 3;
+        const p = getP(parseInt(sel.value, 10));
+        const hint = document.getElementById('shTruceHint');
+        const btn = document.getElementById('shBtnProposeTruce');
+        if (!p) { hint.textContent = 'لا يوجد خصوم متاحون'; btn.disabled = true; return; }
+        btn.disabled = false;
+        hint.textContent = p.isAI
+          ? `الرسوم مع ${p.name}: ${TRUCE_AI_COST[dur] || 35} 🪙 لمدة ${dur} جولات`
+          : `هدنة مجانية بالتراضي مع ${p.name} لمدة ${dur} جولات`;
+      }
+
+      function renderCitiesList() {
+        if (!snap) return;
+        const q = document.getElementById('citySearch').value.trim();
+        const box = document.getElementById('citiesList');
+        box.innerHTML = '';
+        snap.territories
+          .filter((t) => !q || t.name.includes(q))
+          .forEach((t) => {
+            const owner = t.owner === -1 ? null : getP(t.owner);
+            const row = document.createElement('div');
+            row.className = 'city-item';
+            row.style.borderColor = owner ? owner.color : 'rgba(148,163,184,0.3)';
+            row.innerHTML = `<span>${owner && owner.capitalId === t.id ? '👑 ' : ''}${t.name} <small style="color:#94a3b8;">(${owner ? owner.name : 'فارغة'})</small></span><span>⚔ ${t.troops}</span>`;
+            row.onclick = () => {
+              document.getElementById('citiesOverlay').classList.remove('open');
+              sendAction('clickTerritory', { tid: t.id });
+            };
+            box.appendChild(row);
+          });
+      }
+
+      document.getElementById('mBtnMarket').addEventListener('click', () => { renderMarketSheet(); document.getElementById('marketOverlay').classList.add('open'); });
+      document.getElementById('btnCloseMMarket').addEventListener('click', () => document.getElementById('marketOverlay').classList.remove('open'));
+      document.getElementById('mBtnVault').addEventListener('click', () => { renderVaultSheet(); document.getElementById('vaultOverlay').classList.add('open'); });
+      document.getElementById('btnCloseMVault').addEventListener('click', () => document.getElementById('vaultOverlay').classList.remove('open'));
+      document.getElementById('mBtnTruce').addEventListener('click', () => { renderTruceSheet(); document.getElementById('truceOverlay').classList.add('open'); });
+      document.getElementById('btnCloseMTruce').addEventListener('click', () => document.getElementById('truceOverlay').classList.remove('open'));
+      document.getElementById('shTruceTarget').addEventListener('change', updateMobileTruceHint);
+      document.getElementById('shTruceDur').addEventListener('change', updateMobileTruceHint);
+      document.getElementById('shBtnProposeTruce').addEventListener('click', () => {
+        const tid = parseInt(document.getElementById('shTruceTarget').value, 10);
+        const dur = parseInt(document.getElementById('shTruceDur').value, 10);
+        if (!Number.isNaN(tid)) {
+          sendAction('proposeTruce', { targetId: tid, rounds: dur });
+          document.getElementById('truceOverlay').classList.remove('open');
+        }
+      });
+      document.getElementById('btnOpenCities').addEventListener('click', () => { renderCitiesList(); document.getElementById('citiesOverlay').classList.add('open'); });
+      document.getElementById('btnCloseCities').addEventListener('click', () => document.getElementById('citiesOverlay').classList.remove('open'));
+      document.getElementById('citySearch').addEventListener('input', renderCitiesList);
+    })();
+  </script>
+</body>
+</html>

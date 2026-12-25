@@ -1,0 +1,16 @@
+{
+  "name": "maarik-web",
+  "version": "1.0.0",
+  "description": "معارك (Maarik) — نسخة الويب والجوال مع وضع الشاشة + الجوالات عبر باركود QR",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "ws": "^8.18.0"
+  }
+}
