@@ -420,9 +420,10 @@
       <canvas id="miniMap"></canvas>
       <button type="button" class="map-list-btn" id="btnOpenCities">📋 المدن</button>
       <div class="map-tools">
-        <button type="button" id="mZoomIn">+</button>
-        <button type="button" id="mZoomOut">−</button>
-        <button type="button" id="mZoomReset">↺</button>
+        <button type="button" id="mZoomIn" title="تكبير">+</button>
+        <button type="button" id="mZoomOut" title="تصغير">−</button>
+        <button type="button" id="mFocusMine" title="مدني">🎯</button>
+        <button type="button" id="mZoomReset" title="الخريطة كاملة">🗺</button>
       </div>
     </div>
 
@@ -585,10 +586,14 @@
 
       let ws = null;
       let session = { code: '', token: '', name: '', seatIdx: -1 };
+      let staticMap = null;
       let snap = null;
       let cachedPolys = null;
+      let seaBridges = [];
       let lastTurnAlertKey = '';
       let lastToastAtSeen = 0;
+      let optimisticTap = null;
+      let hasAutoFocusedStart = false;
 
       // View switcher
       const views = {
@@ -685,6 +690,10 @@
             showView('game');
             return;
           }
+          if (msg.type === 'room:static') {
+            applyStaticMap(msg.staticMap);
+            return;
+          }
           if (msg.type === 'room:state') {
             applySnapshot(msg.snapshot);
           }
@@ -765,32 +774,165 @@
         return false;
       }
 
-      // Interactive mini-map canvas with pinch-zoom & pan
+      // Reconstruct static + compact dynamic map/market state seamlessly
+      function applyStaticMap(sm) {
+        if (!sm) return;
+        staticMap = sm;
+        cachedPolys = (sm.territories || []).map((t) => t.poly || []);
+        seaBridges = Array.isArray(sm.seaBridges) ? sm.seaBridges : [];
+        if (snap && Array.isArray(snap.tState)) {
+          hydrateSnapTerritories(snap);
+        }
+        hasAutoFocusedStart = false;
+        scheduleMiniDraw();
+      }
+
+      function hydrateSnapTerritories(s) {
+        if (staticMap && Array.isArray(staticMap.territories) && Array.isArray(s.tState)) {
+          s.territories = staticMap.territories.map((st, i) => {
+            const tuple = s.tState[i] || [-1, 0, 0];
+            return {
+              id: st.id,
+              name: st.name,
+              x: st.x,
+              y: st.y,
+              adj: st.adj || [],
+              owner: tuple[0],
+              troops: tuple[1],
+              shield: tuple[2] || 0
+            };
+          });
+        }
+        if (staticMap && Array.isArray(staticMap.marketItems) && s.market && s.market.prices) {
+          s.market.items = staticMap.marketItems.map((it) => ({
+            id: it.id,
+            icon: it.icon,
+            name: it.name,
+            desc: it.desc,
+            type: it.type,
+            basePrice: it.basePrice,
+            price: s.market.prices[it.id] !== undefined ? s.market.prices[it.id] : it.basePrice
+          }));
+        }
+      }
+
+      // Uniform aspect-preserving Retina mini-map (ZERO squishing on iPhone!)
       const canvas = document.getElementById('miniMap');
       const ctx = canvas.getContext('2d');
-      const cam = { scale: 1, tx: 0, ty: 0, dragging: false, moved: false, pid: null, sx: 0, sy: 0, stx: 0, sty: 0 };
+      let viewW = 360;
+      let viewH = 360;
+      let fitScale = 0.3;
+      let coverScale = 0.5;
+      let drawRafId = 0;
+      const cam = { scale: 0.5, tx: 0, ty: 0, dragging: false, moved: false, pid: null, sx: 0, sy: 0, stx: 0, sty: 0, initialized: false };
       const touches = new Map();
       let pinchD = 0, pinchScale = 1;
 
+      function scheduleMiniDraw() {
+        if (drawRafId) return;
+        drawRafId = requestAnimationFrame(() => {
+          drawRafId = 0;
+          drawMiniMap();
+        });
+      }
+
+      function computeBounds() {
+        if (!viewW || !viewH) return;
+        fitScale = Math.min(viewW / LOGICAL_W, viewH / LOGICAL_H);
+        coverScale = Math.max(viewW / LOGICAL_W, viewH / LOGICAL_H);
+      }
+
       function clampCam() {
-        cam.scale = Math.max(1, Math.min(3.5, cam.scale));
-        if (cam.scale <= 1.01) { cam.scale = 1; cam.tx = 0; cam.ty = 0; return; }
-        cam.tx = Math.min(0, Math.max(LOGICAL_W * (1 - cam.scale), cam.tx));
-        cam.ty = Math.min(0, Math.max(LOGICAL_H * (1 - cam.scale), cam.ty));
+        computeBounds();
+        const minS = fitScale * 0.95;
+        const maxS = Math.max(fitScale * 5.0, 2.2);
+        cam.scale = Math.max(minS, Math.min(maxS, cam.scale));
+
+        const worldW = LOGICAL_W * cam.scale;
+        const worldH = LOGICAL_H * cam.scale;
+
+        if (worldW <= viewW) {
+          cam.tx = (viewW - worldW) * 0.5;
+        } else {
+          cam.tx = Math.min(0, Math.max(viewW - worldW, cam.tx));
+        }
+
+        if (worldH <= viewH) {
+          cam.ty = (viewH - worldH) * 0.5;
+        } else {
+          cam.ty = Math.min(0, Math.max(viewH - worldH, cam.ty));
+        }
       }
-      function zoomAt(factor, lx, ly) {
+
+      function fitWholeMap() {
+        computeBounds();
+        cam.scale = fitScale;
+        cam.tx = (viewW - LOGICAL_W * cam.scale) * 0.5;
+        cam.ty = (viewH - LOGICAL_H * cam.scale) * 0.5;
+        cam.initialized = true;
+        clampCam();
+        scheduleMiniDraw();
+      }
+
+      function centerOnWorld(wx, wy, targetScale) {
+        computeBounds();
+        cam.scale = targetScale;
+        cam.tx = viewW * 0.5 - wx * cam.scale;
+        cam.ty = viewH * 0.5 - wy * cam.scale;
+        cam.initialized = true;
+        clampCam();
+        scheduleMiniDraw();
+      }
+
+      function setInitialCamera() {
+        computeBounds();
+        // On portrait iPhone, start nicely zoomed so names/troops are crystal-clear (user drags freely in 1 finger)
+        if (viewW < viewH) {
+          const readable = Math.min(coverScale * 0.85, fitScale * 2.15);
+          centerOnWorld(LOGICAL_W * 0.5, LOGICAL_H * 0.5, readable);
+        } else {
+          fitWholeMap();
+        }
+      }
+
+      function focusMyLands() {
+        if (!snap || !snap.territories) { fitWholeMap(); return; }
+        const mine = snap.territories.filter((t) => t.owner === session.seatIdx);
+        if (!mine.length) { setInitialCamera(); return; }
+        const me = getP(session.seatIdx);
+        const cap = me && me.capitalId ? getT(me.capitalId) : null;
+        const cx = cap ? cap.x : mine.reduce((s, t) => s + t.x, 0) / mine.length;
+        const cy = cap ? cap.y : mine.reduce((s, t) => s + t.y, 0) / mine.length;
+        const niceScale = Math.max(fitScale * 2.0, 0.72);
+        centerOnWorld(cx, cy, niceScale);
+      }
+
+      function zoomAt(factor, sx, sy) {
         const os = cam.scale;
-        const ns = Math.max(1, Math.min(3.5, os * factor));
-        const wx = (lx - cam.tx) / os, wy = (ly - cam.ty) / os;
-        cam.scale = ns; cam.tx = lx - wx * ns; cam.ty = ly - wy * ns;
-        clampCam(); drawMiniMap();
+        computeBounds();
+        const minS = fitScale * 0.95;
+        const maxS = Math.max(fitScale * 5.0, 2.2);
+        const ns = Math.max(minS, Math.min(maxS, os * factor));
+        const wx = (sx - cam.tx) / os;
+        const wy = (sy - cam.ty) / os;
+        cam.scale = ns;
+        cam.tx = sx - wx * ns;
+        cam.ty = sy - wy * ns;
+        clampCam();
+        scheduleMiniDraw();
       }
+
       function resizeMiniMap() {
         const stage = document.getElementById('mapStage');
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        canvas.width = Math.max(1, Math.floor(stage.clientWidth * dpr));
-        canvas.height = Math.max(1, Math.floor(stage.clientHeight * dpr));
-        drawMiniMap();
+        viewW = Math.max(1, stage.clientWidth);
+        viewH = Math.max(1, stage.clientHeight);
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        canvas.width = Math.max(1, Math.floor(viewW * dpr));
+        canvas.height = Math.max(1, Math.floor(viewH * dpr));
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (!cam.initialized) setInitialCamera();
+        else clampCam();
+        scheduleMiniDraw();
       }
       window.addEventListener('resize', resizeMiniMap);
 
@@ -803,96 +945,203 @@
         }
         return inside;
       }
+
       function screenToWorld(clientX, clientY) {
         const r = canvas.getBoundingClientRect();
-        const lx = ((clientX - r.left) / (r.width || 1)) * LOGICAL_W;
-        const ly = ((clientY - r.top) / (r.height || 1)) * LOGICAL_H;
-        return { lx, ly, wx: (lx - cam.tx) / cam.scale, wy: (ly - cam.ty) / cam.scale };
+        const sx = clientX - r.left;
+        const sy = clientY - r.top;
+        return { sx, sy, wx: (sx - cam.tx) / cam.scale, wy: (sy - cam.ty) / cam.scale };
+      }
+
+      function roundRectPath(x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
       }
 
       function drawMiniMap() {
-        if (!snap || !canvas.width || !canvas.height) return;
-        const w = canvas.width, h = canvas.height;
+        if (!snap || !snap.territories || !viewW || !viewH) return;
+        const th = snap.theme || 'atlas';
         ctx.save();
-        ctx.clearRect(0, 0, w, h);
-        ctx.scale(w / LOGICAL_W, h / LOGICAL_H);
+        // Rich ocean background across entire screen
+        const bgGrad = ctx.createRadialGradient(viewW * 0.5, viewH * 0.45, 40, viewW * 0.5, viewH * 0.5, Math.max(viewW, viewH) * 0.78);
+        if (th === 'atlas') {
+          bgGrad.addColorStop(0, '#a3cee6'); bgGrad.addColorStop(0.65, '#83b8d9'); bgGrad.addColorStop(1, '#689ec2');
+        } else if (th === 'parchment') {
+          bgGrad.addColorStop(0, '#6cb6b5'); bgGrad.addColorStop(0.65, '#3c8085'); bgGrad.addColorStop(1, '#214f56');
+        } else if (th === 'nature') {
+          bgGrad.addColorStop(0, '#2490d0'); bgGrad.addColorStop(0.65, '#125c94'); bgGrad.addColorStop(1, '#083459');
+        } else {
+          bgGrad.addColorStop(0, '#153d63'); bgGrad.addColorStop(0.65, '#0d2642'); bgGrad.addColorStop(1, '#061526');
+        }
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, viewW, viewH);
+
+        // Apply strictly uniform camera transform (ZERO aspect distortion!)
+        ctx.save();
         ctx.translate(cam.tx, cam.ty);
         ctx.scale(cam.scale, cam.scale);
 
-        ctx.fillStyle = snap.theme === 'atlas' ? '#89bddb' : '#0f2947';
-        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+        // Subtle dashed sea-crossing bridges
+        if (seaBridges && seaBridges.length) {
+          ctx.save();
+          ctx.strokeStyle = th === 'atlas' ? 'rgba(15, 23, 42, 0.5)' : 'rgba(255, 255, 255, 0.55)';
+          ctx.lineWidth = Math.max(2, 2.2 / cam.scale);
+          ctx.setLineDash([7, 6]);
+          seaBridges.forEach((key) => {
+            const parts = String(key).split('-');
+            const a = getT(Number(parts[0]));
+            const b = getT(Number(parts[1]));
+            if (!a || !b) return;
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.stroke();
+          });
+          ctx.restore();
+        }
 
         const sel = snap.selectedId ? getT(snap.selectedId) : null;
         const tgt = snap.targetId ? getT(snap.targetId) : null;
         const curId = snap.currentPlayerIdx;
         const isMineTurn = curId === session.seatIdx;
+        const tapNow = optimisticTap && (Date.now() - optimisticTap.at < 700) ? optimisticTap.tid : null;
+        const neutralFill = th === 'atlas' ? '#d9dcd2' : (th === 'parchment' ? '#cbb58d' : (th === 'nature' ? '#94a38a' : '#334155'));
 
+        // Layer 1: Territory polygons (strictly uniform scale!)
         snap.territories.forEach((t, idx) => {
           const poly = cachedPolys ? cachedPolys[idx] : null;
+          if (!poly || poly.length < 3) return;
           const owner = t.owner === -1 ? null : getP(t.owner);
           const isSel = sel && sel.id === t.id;
           const isTgt = tgt && tgt.id === t.id;
+          const isTap = tapNow === t.id;
           const isAtkOk = isMineTurn && snap.phase === 'attack' && sel && sel.owner === curId && (sel.adj || []).includes(t.id) && t.owner !== curId && !hasTruce(curId, t.owner);
           const isMoveOk = isMineTurn && snap.phase === 'fortify' && sel && sel.owner === curId && t.owner === curId && t.id !== sel.id && areConnectedOwned(sel.id, t.id, curId);
 
-          if (poly && poly.length >= 3) {
-            ctx.beginPath();
-            poly.forEach((pt, i) => i === 0 ? ctx.moveTo(pt[0], pt[1]) : ctx.lineTo(pt[0], pt[1]));
-            ctx.closePath();
-            ctx.fillStyle = owner ? owner.color : '#cbd5e1';
-            ctx.globalAlpha = isSel || isTgt ? 1 : 0.88;
-            ctx.fill();
-            ctx.globalAlpha = 1;
-            ctx.strokeStyle = isSel || isTgt ? '#fde047' : (isAtkOk ? '#fecaca' : (isMoveOk ? '#bbf7d0' : '#0f172a'));
-            ctx.lineWidth = isSel || isTgt ? 5 : (isAtkOk || isMoveOk ? 3.5 : 2);
-            ctx.stroke();
-          }
-
-          // Badge
           ctx.beginPath();
-          ctx.arc(t.x, t.y, t.owner === -1 ? 10 : 16, 0, Math.PI * 2);
-          ctx.fillStyle = isSel ? '#f59e0b' : (owner ? owner.color : '#fefce8');
+          poly.forEach((pt, i) => i === 0 ? ctx.moveTo(pt[0], pt[1]) : ctx.lineTo(pt[0], pt[1]));
+          ctx.closePath();
+          ctx.fillStyle = owner ? owner.color : neutralFill;
+          ctx.globalAlpha = (isSel || isTgt || isTap) ? 1 : (th === 'atlas' ? 0.94 : 0.85);
           ctx.fill();
-          ctx.lineWidth = isTgt ? 3.5 : 2;
-          ctx.strokeStyle = isTgt ? '#ef4444' : '#0f172a';
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = (isSel || isTgt || isTap) ? '#fde047' : (isAtkOk ? '#fecaca' : (isMoveOk ? '#bbf7d0' : '#0f172a'));
+          ctx.lineWidth = (isSel || isTgt || isTap) ? 4.8 : (isAtkOk || isMoveOk ? 3.2 : 1.9);
           ctx.stroke();
-
-          if (t.owner !== -1) {
-            ctx.font = 'bold 14px Tahoma, sans-serif';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillStyle = '#fff';
-            ctx.fillText(String(t.troops), t.x, t.y + 1);
-            if (owner && owner.capitalId === t.id) {
-              ctx.font = '13px Tahoma, sans-serif';
-              ctx.fillText('👑', t.x, t.y - 20);
-            }
-          }
-          ctx.font = 'bold 11px Tahoma, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.lineWidth = 3;
-          ctx.strokeStyle = 'rgba(0,0,0,0.8)';
-          ctx.strokeText(t.name, t.x, t.y + 24);
-          ctx.fillStyle = '#fff';
-          ctx.fillText(t.name, t.x, t.y + 24);
         });
 
+        // Active attack arrow
         if (sel && tgt) {
+          ctx.save();
           ctx.beginPath();
           ctx.moveTo(sel.x, sel.y);
           ctx.lineTo(tgt.x, tgt.y);
           ctx.strokeStyle = '#fde047';
-          ctx.lineWidth = 5;
-          ctx.setLineDash([8, 6]);
+          ctx.lineWidth = 4.5;
+          ctx.setLineDash([9, 6]);
           ctx.stroke();
-          ctx.setLineDash([]);
+          ctx.restore();
         }
+        ctx.restore();
+
+        // Layer 2: Crisp Retina screen-space badges & Arabic city pills (NEVER blurry or squished!)
+        const compact = cam.scale < 0.5;
+        snap.territories.forEach((t) => {
+          const sx = t.x * cam.scale + cam.tx;
+          const sy = t.y * cam.scale + cam.ty;
+          if (sx < -60 || sx > viewW + 60 || sy < -60 || sy > viewH + 60) return;
+
+          const owner = t.owner === -1 ? null : getP(t.owner);
+          const isSel = sel && sel.id === t.id;
+          const isTgt = tgt && tgt.id === t.id;
+          const isTap = tapNow === t.id;
+          const isCap = !!(owner && owner.capitalId === t.id);
+
+          // Instant gold ripple pulse on tap
+          if (isTap) {
+            ctx.beginPath();
+            ctx.arc(sx, sy, 23, 0, Math.PI * 2);
+            ctx.strokeStyle = '#fde047';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+          }
+
+          if (t.owner === -1) {
+            const r = compact ? 5.5 : 8;
+            ctx.beginPath();
+            ctx.arc(sx, sy, r, 0, Math.PI * 2);
+            ctx.fillStyle = '#fefce8';
+            ctx.fill();
+            ctx.lineWidth = isTgt ? 2.8 : 1.8;
+            ctx.strokeStyle = isTgt ? '#ef4444' : '#0f172a';
+            ctx.stroke();
+          } else {
+            const r = compact ? (isCap ? 11.5 : 10) : (isCap ? 14.5 : 12.5);
+            if (isSel || isTgt) {
+              ctx.beginPath();
+              ctx.arc(sx, sy, r + 4, 0, Math.PI * 2);
+              ctx.strokeStyle = isTgt ? '#ef4444' : '#fde047';
+              ctx.lineWidth = 2.8;
+              ctx.stroke();
+            }
+            ctx.beginPath();
+            ctx.arc(sx, sy, r, 0, Math.PI * 2);
+            ctx.fillStyle = isSel ? '#f59e0b' : owner.color;
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#0f172a';
+            ctx.stroke();
+
+            ctx.font = `900 ${compact ? 10 : 12}px Tahoma, Arial, sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = '#fff';
+            ctx.fillText(String(t.troops), sx, sy + 0.5);
+
+            if (isCap) {
+              ctx.font = `${compact ? 11 : 13}px Tahoma, sans-serif`;
+              ctx.fillText('👑', sx, sy - r - 7);
+            }
+            if ((t.shield || 0) > 0) {
+              ctx.font = `${compact ? 10 : 11}px Tahoma, sans-serif`;
+              ctx.fillText('🛡️', sx + r + 5, sy - 6);
+            }
+          }
+
+          // Readable Arabic city label pill (always drawn when zoomed in, or for owned/selected/target cities when zoomed out)
+          if (!compact || t.owner !== -1 || isSel || isTgt || isTap) {
+            const fontSize = compact ? 9.5 : 11;
+            ctx.font = `700 ${fontSize}px Tahoma, Arial, sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            const padX = 5;
+            const pillW = ctx.measureText(t.name).width + padX * 2;
+            const pillH = fontSize + 5;
+            const labelY = sy + (t.owner === -1 ? (compact ? 13 : 16) : (compact ? 18 : 22));
+            roundRectPath(sx - pillW * 0.5, labelY - pillH * 0.5, pillW, pillH, 5);
+            ctx.fillStyle = 'rgba(7, 17, 30, 0.8)';
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(t.name, sx, labelY + 0.5);
+          }
+        });
+
         ctx.restore();
       }
 
-      document.getElementById('mZoomIn').addEventListener('click', () => zoomAt(1.3, LOGICAL_W / 2, LOGICAL_H / 2));
-      document.getElementById('mZoomOut').addEventListener('click', () => zoomAt(1 / 1.3, LOGICAL_W / 2, LOGICAL_H / 2));
-      document.getElementById('mZoomReset').addEventListener('click', () => { cam.scale = 1; cam.tx = 0; cam.ty = 0; drawMiniMap(); });
+      document.getElementById('mZoomIn').addEventListener('click', () => zoomAt(1.35, viewW * 0.5, viewH * 0.5));
+      document.getElementById('mZoomOut').addEventListener('click', () => zoomAt(1 / 1.35, viewW * 0.5, viewH * 0.5));
+      document.getElementById('mFocusMine').addEventListener('click', focusMyLands);
+      document.getElementById('mZoomReset').addEventListener('click', fitWholeMap);
 
       canvas.addEventListener('pointerdown', (e) => {
         touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -900,61 +1149,102 @@
           const pts = Array.from(touches.values());
           pinchD = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
           pinchScale = cam.scale;
-          cam.dragging = false; cam.moved = true;
+          cam.dragging = false;
+          cam.moved = true;
           return;
         }
         const pt = screenToWorld(e.clientX, e.clientY);
-        cam.dragging = true; cam.moved = false; cam.pid = e.pointerId;
-        cam.sx = pt.lx; cam.sy = pt.ly; cam.stx = cam.tx; cam.sty = cam.ty;
+        cam.dragging = true;
+        cam.moved = false;
+        cam.pid = e.pointerId;
+        cam.sx = pt.sx;
+        cam.sy = pt.sy;
+        cam.stx = cam.tx;
+        cam.sty = cam.ty;
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       });
+
       canvas.addEventListener('pointermove', (e) => {
         if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (touches.size === 2) {
           const pts = Array.from(touches.values());
           const cd = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
-          const mid = screenToWorld((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
-          zoomAt((pinchScale * (cd / pinchD)) / cam.scale, mid.lx, mid.ly);
+          const mid = screenToWorld((pts[0].x + pts[1].x) * 0.5, (pts[0].y + pts[1].y) * 0.5);
+          zoomAt((pinchScale * (cd / pinchD)) / cam.scale, mid.sx, mid.sy);
           cam.moved = true;
           return;
         }
         if (cam.dragging && e.pointerId === cam.pid) {
           const pt = screenToWorld(e.clientX, e.clientY);
-          const dx = pt.lx - cam.sx, dy = pt.ly - cam.sy;
+          const dx = pt.sx - cam.sx;
+          const dy = pt.sy - cam.sy;
           if (!cam.moved && Math.hypot(dx, dy) > 8) cam.moved = true;
-          if (cam.moved && cam.scale > 1.01) {
-            cam.tx = cam.stx + dx; cam.ty = cam.sty + dy;
-            clampCam(); drawMiniMap();
+          if (cam.moved) {
+            cam.tx = cam.stx + dx;
+            cam.ty = cam.sty + dy;
+            clampCam();
+            scheduleMiniDraw();
           }
         }
       });
+
       canvas.addEventListener('pointerup', (e) => {
         touches.delete(e.pointerId);
         if (cam.dragging && e.pointerId === cam.pid) {
           const wasMoved = cam.moved;
-          cam.dragging = false; cam.pid = null;
-          if (!wasMoved && snap && snap.currentPlayerIdx === session.seatIdx && !snap.gameOver) {
+          cam.dragging = false;
+          cam.pid = null;
+          if (!wasMoved && snap && snap.territories && snap.currentPlayerIdx === session.seatIdx && !snap.gameOver) {
             const pt = screenToWorld(e.clientX, e.clientY);
+            // Hit test generous touch radius (28 CSS pixels converted to world units)
+            const hitRadius = Math.max(22, 26 / cam.scale);
             let hit = null;
+            let bestD = hitRadius;
             for (const t of snap.territories) {
-              if (Math.hypot(pt.wx - t.x, pt.wy - t.y) <= 28) { hit = t.id; break; }
+              const d = Math.hypot(pt.wx - t.x, pt.wy - t.y);
+              if (d <= bestD) { bestD = d; hit = t.id; }
             }
             if (!hit && cachedPolys) {
               for (let i = 0; i < snap.territories.length; i++) {
                 if (cachedPolys[i] && pointInPoly(pt.wx, pt.wy, cachedPolys[i])) { hit = snap.territories[i].id; break; }
               }
             }
-            if (hit) sendAction('clickTerritory', { tid: hit });
+            if (hit) {
+              // Instant optimistic visual pulse + haptic tap before WebSocket round-trip!
+              optimisticTap = { tid: hit, at: Date.now() };
+              if (navigator.vibrate) { try { navigator.vibrate(14); } catch (_) {} }
+              scheduleMiniDraw();
+              setTimeout(() => {
+                if (optimisticTap && Date.now() - optimisticTap.at >= 680) {
+                  optimisticTap = null;
+                  scheduleMiniDraw();
+                }
+              }, 720);
+              sendAction('clickTerritory', { tid: hit });
+            }
           }
         }
       });
-      canvas.addEventListener('pointercancel', (e) => { touches.delete(e.pointerId); cam.dragging = false; });
+
+      canvas.addEventListener('pointercancel', (e) => {
+        touches.delete(e.pointerId);
+        cam.dragging = false;
+      });
 
       // Apply Host Snapshot to Phone UI
       function applySnapshot(s) {
         if (!s) return;
+        hydrateSnapTerritories(s);
+        if (s.mapPolys && !staticMap) {
+          cachedPolys = s.mapPolys;
+        }
         snap = s;
-        if (s.mapPolys) cachedPolys = s.mapPolys;
+        if (!s.territories) s.territories = [];
         if (s.started && views.lobby.classList.contains('active')) showView('game');
+        if (!hasAutoFocusedStart && s.started && s.territories.some((t) => t.owner === session.seatIdx)) {
+          hasAutoFocusedStart = true;
+          setTimeout(focusMyLands, 80);
+        }
 
         if (s.toast && s.toast.at > lastToastAtSeen) {
           lastToastAtSeen = s.toast.at;
@@ -1162,7 +1452,7 @@
         if (document.getElementById('vaultOverlay').classList.contains('open')) renderVaultSheet();
         if (document.getElementById('truceOverlay').classList.contains('open')) renderTruceSheet();
 
-        drawMiniMap();
+        scheduleMiniDraw();
       }
 
       // Control button bindings

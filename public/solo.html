@@ -7849,14 +7849,50 @@
         hostSyncTimer = setTimeout(() => {
           hostSyncTimer = null;
           pushHostSnapshot();
-        }, 40);
+        }, 16);
+      }
+
+      function buildHostStaticMap() {
+        return {
+          mapId: currentMapId,
+          theme: currentTheme,
+          territories: state.territories.map((t) => ({
+            id: t.id,
+            name: t.name,
+            x: Math.round(t.x),
+            y: Math.round(t.y),
+            adj: t.adj || [],
+            poly: (t.poly || []).map((pt) => [Math.round(pt.x), Math.round(pt.y)])
+          })),
+          seaBridges: Array.from(SEA_BRIDGES || []),
+          marketItems: MARKET_ITEMS.map((it) => ({
+            id: it.id,
+            icon: it.icon,
+            name: it.name,
+            desc: it.desc,
+            type: it.type,
+            basePrice: it.basePrice
+          }))
+        };
+      }
+
+      function pushHostStaticMap() {
+        if (!IS_HOST_MODE || !hostWs || hostWs.readyState !== WebSocket.OPEN || !hostRoomCode || !state.territories.length) return;
+        try {
+          hostWs.send(JSON.stringify({ type: "host:static", staticMap: buildHostStaticMap() }));
+          lastSentMapId = currentMapId;
+        } catch (_) {}
       }
 
       function buildHostSnapshot() {
         const curP = getCurrentPlayer();
         const winner = state.gameOver ? state.players.find((pl) => pl.alive) : null;
         const dealId = getRoundDealId();
-        const snap = {
+        const prices = {};
+        for (let i = 0; i < MARKET_ITEMS.length; i += 1) {
+          prices[MARKET_ITEMS[i].id] = getItemPrice(MARKET_ITEMS[i]);
+        }
+        return {
           started: state.started,
           gameOver: state.gameOver,
           winnerName: winner ? winner.name : "",
@@ -7890,16 +7926,7 @@
             terrCount: countPlayerTerritories(pl.id),
             troopCount: countPlayerTroops(pl.id)
           })),
-          territories: state.territories.map((t) => ({
-            id: t.id,
-            name: t.name,
-            x: Math.round(t.x),
-            y: Math.round(t.y),
-            owner: t.owner,
-            troops: t.troops,
-            shield: t.shield || 0,
-            adj: t.adj || []
-          })),
+          tState: state.territories.map((t) => [t.owner, t.troops, t.shield || 0]),
           truces: (state.truces || []).filter((tr) => tr.roundsLeft > 0),
           pendingHumanTruce: (pendingHumanTruce && curP) ? {
             fromId: curP.id,
@@ -7908,18 +7935,7 @@
             targetName: (getPlayer(pendingHumanTruce.targetId) || {}).name || "",
             rounds: pendingHumanTruce.rounds
           } : null,
-          market: {
-            dealId,
-            items: MARKET_ITEMS.map((it) => ({
-              id: it.id,
-              icon: it.icon,
-              name: it.name,
-              desc: it.desc,
-              type: it.type,
-              basePrice: it.basePrice,
-              price: getItemPrice(it)
-            }))
-          },
+          market: { dealId, prices },
           pendingMove: state.pendingMove ? {
             fromId: state.pendingMove.fromId,
             toId: state.pendingMove.toId,
@@ -7931,21 +7947,27 @@
           } : null,
           video: hostVideoState,
           quiz: hostQuizState,
-          logs: state.logs.slice(0, 8),
+          logs: state.logs.slice(0, 5),
           toast: (lastToastMsg && Date.now() - lastToastAt < 4000) ? { msg: lastToastMsg, at: lastToastAt } : null
         };
-        if (currentMapId !== lastSentMapId && state.territories.length) {
-          snap.mapPolys = state.territories.map((t) => (t.poly || []).map((pt) => [Math.round(pt.x), Math.round(pt.y)]));
-          lastSentMapId = currentMapId;
-        }
-        return snap;
       }
 
       function pushHostSnapshot() {
         if (!IS_HOST_MODE || !hostWs || hostWs.readyState !== WebSocket.OPEN || !hostRoomCode) return;
+        if (state.territories.length && currentMapId !== lastSentMapId) {
+          pushHostStaticMap();
+        }
         try {
           hostWs.send(JSON.stringify({ type: "host:state", snapshot: buildHostSnapshot() }));
         } catch (_) {}
+      }
+
+      function pushHostSnapshotNow() {
+        if (hostSyncTimer) {
+          clearTimeout(hostSyncTimer);
+          hostSyncTimer = null;
+        }
+        pushHostSnapshot();
       }
 
       function handleRemotePlayerAction(msg) {
@@ -8027,7 +8049,7 @@
         if (action === "clickTerritory") {
           const tid = parseInt(payload.tid, 10);
           if (tid) handleTerritoryClick(tid);
-          scheduleHostSync();
+          pushHostSnapshotNow();
           return;
         }
         if (action === "setDeployAmount") {
@@ -8038,7 +8060,7 @@
               b.classList.toggle("active", b.dataset.amount === String(val));
             });
             sfx.click();
-            scheduleHostSync();
+            pushHostSnapshotNow();
           }
           return;
         }
@@ -8047,26 +8069,29 @@
           state.targetId = null;
           updateUI();
           draw();
+          pushHostSnapshotNow();
           return;
         }
         if (action === "executeAttack") {
           executeAttack(!!payload.useDiceOnly);
-          scheduleHostSync();
+          pushHostSnapshotNow();
           return;
         }
         if (action === "nextPhase") {
           nextPhase();
-          scheduleHostSync();
+          pushHostSnapshotNow();
           return;
         }
         if (action === "endTurn") {
           if (state.phase === "reinforce" && state.reinforcements > 0) {
             showToast(`وزّع ${state.reinforcements} جنود متبقين أولاً`);
             sfx.error();
+            pushHostSnapshotNow();
             return;
           }
           sfx.click();
           advancePlayer();
+          pushHostSnapshotNow();
           return;
         }
         if (action === "confirmMove") {
@@ -8077,13 +8102,14 @@
           elMoveRange.value = String(amt);
           elMoveRangeVal.textContent = String(amt);
           confirmMove();
+          pushHostSnapshotNow();
           return;
         }
         if (action === "cancelMove") {
           if (state.pendingMove && !state.pendingMove.isConquest) {
             state.pendingMove = null;
             elMoveModal.classList.remove("open");
-            scheduleHostSync();
+            pushHostSnapshotNow();
           }
           return;
         }
@@ -8266,7 +8292,8 @@
             hostWs.send(JSON.stringify({ type: "host:start", seatMap }));
           }
           startGame();
-          pushHostSnapshot();
+          pushHostStaticMap();
+          pushHostSnapshotNow();
         });
 
         // Keep game state synced when clicking New Game
@@ -8313,10 +8340,17 @@
               if (msg.type === "room:created") {
                 hostRoomCode = msg.code;
                 updateHostQrDisplay();
-                if (state.started) pushHostSnapshot();
+                if (state.started) {
+                  pushHostStaticMap();
+                  pushHostSnapshotNow();
+                }
               } else if (msg.type === "room:lobby") {
                 hostLobbyPlayers = Array.isArray(msg.players) ? msg.players : [];
                 renderHostLobby();
+                if (state.started) {
+                  pushHostStaticMap();
+                  pushHostSnapshotNow();
+                }
               } else if (msg.type === "room:action") {
                 handleRemotePlayerAction(msg);
               }

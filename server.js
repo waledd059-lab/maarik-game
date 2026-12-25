@@ -138,6 +138,7 @@ function createRoom(hostWs) {
     hostWs,
     players: [],
     started: false,
+    lastStaticMap: null,
     lastSnapshot: null,
     lastActive: Date.now()
   };
@@ -319,11 +320,28 @@ wss.on('connection', (ws) => {
       const room = rooms.get(ws.roomCode);
       if (!room) return;
       room.started = false;
+      room.lastStaticMap = null;
       room.lastSnapshot = null;
       room.players.forEach((p, idx) => {
         p.seatIdx = idx;
       });
       broadcastLobby(room);
+      return;
+    }
+
+    if (msg.type === 'host:static' && ws.role === 'host') {
+      const room = rooms.get(ws.roomCode);
+      if (!room) return;
+      room.lastActive = Date.now();
+      room.lastStaticMap = msg.staticMap;
+      const packet = JSON.stringify({ type: 'room:static', staticMap: msg.staticMap });
+      room.players.forEach((p) => {
+        if (p.ws && p.ws.readyState === WebSocket.OPEN) {
+          try {
+            p.ws.send(packet);
+          } catch (_) {}
+        }
+      });
       return;
     }
 
@@ -372,6 +390,9 @@ wss.on('connection', (ws) => {
           seatIdx: player.seatIdx,
           started: room.started
         });
+        if (room.started && room.lastStaticMap) {
+          safeSend(ws, { type: 'room:static', staticMap: room.lastStaticMap });
+        }
         if (room.started && room.lastSnapshot) {
           safeSend(ws, { type: 'room:state', snapshot: room.lastSnapshot });
         }
