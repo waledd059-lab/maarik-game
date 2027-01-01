@@ -611,6 +611,7 @@
       const LOGICAL_W = 1200;
       const LOGICAL_H = 750;
       const TRUCE_AI_COST = { 2: 20, 3: 35, 5: 50 };
+      const TRUCE_BREAK_PENALTY = 200;
       const WEAPON_ATK_IDS = ['missile', 'nuke'];
 
       let ws = null;
@@ -1630,18 +1631,21 @@
         if (!snap || !me) return;
         const actBox = document.getElementById('shActiveTruces');
         const active = (snap.truces || []).filter((tr) => tr.roundsLeft > 0);
-        actBox.innerHTML = active.length ? '' : '<div style="font-size:0.8rem;color:#94a3b8;">لا توجد هدن نشطة حالياً</div>';
+        actBox.innerHTML = active.length
+          ? `<div style="font-size:0.76rem;color:#fcd34d;margin-bottom:2px;">⚠️ تكلفة كسر الهدنة مبكراً: ${TRUCE_BREAK_PENALTY} 🪙 (لا يمكن كسرها بدون الرصيد)</div>`
+          : '<div style="font-size:0.8rem;color:#94a3b8;">لا توجد هدن نشطة حالياً</div>';
         active.forEach((tr) => {
           const pa = getP(tr.a), pb = getP(tr.b);
           if (!pa || !pb) return;
           const mine = tr.a === me.id || tr.b === me.id;
           const otherId = tr.a === me.id ? tr.b : tr.a;
+          const canBreak = (me.gold || 0) >= TRUCE_BREAK_PENALTY;
           const row = document.createElement('div');
           row.className = 'item-card';
           row.style.flexDirection = 'row';
           row.style.justifyContent = 'space-between';
           row.style.alignItems = 'center';
-          row.innerHTML = `<span style="font-size:0.84rem;font-weight:700;">🤝 ${pa.name} ↔ ${pb.name} (${tr.roundsLeft})</span>${mine ? '<button type="button" class="btn btn-danger btn-sm">كسر</button>' : ''}`;
+          row.innerHTML = `<span style="font-size:0.84rem;font-weight:700;">🤝 ${pa.name} ↔ ${pb.name} (${tr.roundsLeft})</span>${mine ? `<button type="button" class="btn btn-danger btn-sm" ${canBreak ? '' : 'disabled'} title="${canBreak ? `كسر الهدنة مقابل ${TRUCE_BREAK_PENALTY} 🪙` : `تحتاج ${TRUCE_BREAK_PENALTY} 🪙 لكسر الهدنة`}">كسر (${TRUCE_BREAK_PENALTY} 🪙)</button>` : ''}`;
           const kb = row.querySelector('button');
           if (kb) kb.onclick = () => sendAction('breakTruce', { otherId });
           actBox.appendChild(row);
